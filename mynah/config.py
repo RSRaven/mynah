@@ -81,6 +81,10 @@ DEFAULTS: dict = {
                                    # silence (stop delay) well before this — not a fixed timer
 
     },
+    "ui": {                        # window state remembered across sessions (win/mac)
+        "settings_width": 0,       # Settings window size in px. 0 = auto (natural size, capped
+        "settings_height": 0,      # at 80% of the screen); set once you resize the window.
+    },
 }
 
 # Written verbatim by `--write-config`; kept in sync with DEFAULTS above.
@@ -153,6 +157,12 @@ phrase = "hey mynah"             # a carrier word ("hey …") is the most reliab
 sensitivity = 0.5              # 0..1 — higher triggers more easily (and matches more loosely)
 silence_ms = 1500             # "stop delay": finish a phrase after this much trailing silence (≈500–3000; raise if cut off)
 max_seconds = 120             # safety cap on one hands-free dictation (it ends on silence first)
+
+[ui]
+# Settings window size, remembered after you resize it. 0 = auto (natural size, capped at
+# 80% of the screen). Normally you don't edit these by hand.
+settings_width = 0
+settings_height = 0
 """
 
 
