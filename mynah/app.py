@@ -1026,6 +1026,27 @@ class MynahApp:
             print(f"! couldn't save multilingual setting: {e}")
         self.tray.refresh_menu()
 
+    # --- settings window geometry ---------------------------------
+
+    def settings_window_size(self) -> tuple[int, int]:
+        """The remembered Settings-window size (width, height) in px, or (0, 0) for auto."""
+        ui = self.cfg.get("ui", {})
+        try:
+            return (int(ui.get("settings_width", 0) or 0),
+                    int(ui.get("settings_height", 0) or 0))
+        except (TypeError, ValueError):
+            return 0, 0
+
+    def save_settings_window_size(self, width: int, height: int) -> None:
+        """Persist the Settings-window size so it reopens the same size (win/mac)."""
+        w, h = int(width), int(height)
+        self.cfg.setdefault("ui", {}).update({"settings_width": w, "settings_height": h})
+        try:
+            update_config_values({"ui": {"settings_width": w, "settings_height": h}},
+                                 self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save settings window size: {e}")
+
     # --- wake-word "listening mode" -------------------------------
 
     def wakeword_enabled(self) -> bool:

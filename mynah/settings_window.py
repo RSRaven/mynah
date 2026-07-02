@@ -26,6 +26,9 @@ _ICON_PNG = _ASSETS / "tray-idle.png"      # blue VT badge (fallback for non-Win
 
 
 class SettingsWindow:
+    _MIN_W = 360   # don't let the user shrink the window smaller than this (content clips)
+    _MIN_H = 300
+
     def __init__(self, app) -> None:
         self.app = app
         self._root = None
@@ -35,6 +38,9 @@ class SettingsWindow:
         self._setup = False                  # opened in first-run setup mode
         self._icon_img = None               # keep a ref so the window icon isn't GC'd
         self._last_geometry = None          # remember position across re-opens (session)
+        self._placed_size = None            # (w, h) we sized the window to in _place
+        self._user_resized = False          # user dragged an edge → persist the new size
+        self._current_size = None           # latest (w, h) seen from a resize <Configure>
         self._w: dict = {}                  # widget handles
         self._model_rows: dict = {}         # name -> {status, action, remove}
         self._perm_rows: dict = {}          # macOS: key -> {status label}
@@ -120,7 +126,12 @@ class SettingsWindow:
         root = tk.Tk()
         self._root = root
         root.title("Mynah Settings")
-        root.resizable(False, False)
+        # Resizable: the window can be too tall for a short display, and users want a bigger one.
+        # Its size is remembered across sessions (see _place / _on_close); the content scrolls
+        # when the window is shorter than it, and stretches to fill when it's taller/wider.
+        root.resizable(True, True)
+        self._user_resized = False           # reset per open (this instance is reused on Windows)
+        self._placed_size = None
         # Build the whole window HIDDEN, then show it once at its final (centered) position.
         # Otherwise Tk maps it at the top-left default first and `_place` jerks it to centre —
         # which looked like a window flashing in the corner then a second one opening.
@@ -164,7 +175,10 @@ class SettingsWindow:
         frm.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         self._bind_mousewheel(canvas)
         self._w["canvas"] = canvas
+        self._w["content"] = frm    # measured in _place for the natural window size
+        self._w["vsb"] = vsb
         root.bind("<Escape>", lambda _e: self._on_close())  # safety net: always closable
+        root.bind("<Configure>", self._on_configure)        # remember a user resize
         pad = {"padx": 8, "pady": 4}
         r = 0
 
@@ -468,28 +482,58 @@ class SettingsWindow:
         canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
 
     def _place(self, root) -> None:
-        """Restore last session position, else center on screen (not top-left).
+        """Size and position the window.
 
-        Clamp the window height to the visible screen (minus room for the menu bar / dock) so the
-        bottom controls — Close included — are always on-screen; the content scrolls if it's
-        taller. Width is left at the natural request width."""
+        Default size is the natural size the content wants, but each dimension is capped at 80%
+        of the screen — so a small display never gets a window bigger than it (the content
+        scrolls when the window is shorter, and stretches to fill when it's taller/wider). If the
+        user has resized the window before, that remembered size wins (clamped to the screen).
+        Position: last session's position if we have one, else centred-ish."""
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        reqw, reqh = root.winfo_reqwidth(), root.winfo_reqheight()
-        max_h = int(sh * 0.88)
-        h = min(reqh, max_h)
+        # Measure the *content* frame, not the root: the content lives in a fixed-size scroll
+        # canvas whose own request size doesn't reflect it, so root.winfo_req* comes out too
+        # small. Content width + scrollbar width is the real "as it was" natural width.
+        content, vsb = self._w.get("content"), self._w.get("vsb")
+        if content is not None:
+            reqw = content.winfo_reqwidth() + (vsb.winfo_reqwidth() if vsb else 0) + 2
+            reqh = content.winfo_reqheight() + 2
+        else:
+            reqw, reqh = root.winfo_reqwidth(), root.winfo_reqheight()
+        max_w, max_h = int(sw * 0.8), int(sh * 0.8)
+        w, h = min(reqw, max_w), min(reqh, max_h)   # default: natural, capped at 80% of screen
+        saved_w, saved_h = self.app.settings_window_size()
+        if saved_w > 0 and saved_h > 0:             # a size the user picked before wins
+            w = max(self._MIN_W, min(saved_w, sw))
+            h = max(self._MIN_H, min(saved_h, sh))
+        root.minsize(min(self._MIN_W, w), min(self._MIN_H, h))
+        # Remember what we placed so a later <Configure> can tell a real user-resize (which we
+        # persist) apart from this initial mapping and from position-only moves.
+        self._placed_size = (w, h)
         if self._last_geometry:
             try:
-                # Honour the remembered position, but force a height that fits this screen (a
-                # geometry saved on a taller display must not push Close off a shorter one).
+                # Honour the remembered position; use the size we just computed.
                 root.geometry(self._last_geometry)
                 root.update_idletasks()
-                root.geometry(f"{root.winfo_width()}x{h}")
+                root.geometry(f"{w}x{h}+{root.winfo_x()}+{root.winfo_y()}")
                 return
             except Exception:
                 pass
-        x, y = max(0, (sw - reqw) // 2), max(0, (sh - h) // 4)
-        root.geometry(f"{reqw}x{h}+{x}+{y}")
+        x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 4)
+        root.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _on_configure(self, event) -> None:
+        """Flag a genuine user resize (dragging an edge) so its size is persisted on close.
+
+        Fires for every geometry change on the toplevel — the initial mapping, position-only
+        moves, and real resizes — so ignore anything that isn't the root and anything that still
+        matches the size we placed (a small tolerance absorbs WM/DPI rounding)."""
+        if event.widget is not self._root or self._placed_size is None:
+            return
+        pw, ph = self._placed_size
+        if abs(event.width - pw) > 8 or abs(event.height - ph) > 8:
+            self._user_resized = True
+            self._current_size = (event.width, event.height)
 
     # --- callbacks ----------------------------------------------------------
 
@@ -756,12 +800,19 @@ class SettingsWindow:
             self.app.cancel_hotkey_capture()
         root = self._root
         if root is not None:
-            try:  # remember only the POSITION, not the size — so a later non-setup open (no
-                  # welcome banner) sizes to its own content instead of inheriting the taller
-                  # setup-mode height and leaving empty padding below the buttons.
+            try:  # remember the POSITION across re-opens (session only).
                 self._last_geometry = f"+{root.winfo_x()}+{root.winfo_y()}"
             except Exception:
                 pass
+            # Persist the SIZE only if the user actually resized the window. Left auto (0×0)
+            # otherwise, so a later non-setup open sizes to its own content instead of inheriting
+            # the taller setup-mode height and leaving empty padding below the buttons.
+            if self._user_resized:
+                try:
+                    self.app.save_settings_window_size(
+                        root.winfo_width(), root.winfo_height())
+                except Exception:
+                    pass
         self._open = False
         self._starting = False
         self._setup = False
