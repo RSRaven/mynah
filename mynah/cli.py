@@ -430,7 +430,10 @@ def run_headless(cfg: dict, args: argparse.Namespace) -> int:
         try:
             bdir = str(whispercpp_binary_dir(cfg["model"]))
             tiny = str(lid_model_path("tiny"))
-            spotter = TinyWhisperSpotter(bdir, tiny, samplerate=controller.samplerate)
+            # same device as the multilingual LID, so both share one resident tiny
+            spotter = TinyWhisperSpotter(
+                bdir, tiny, samplerate=controller.samplerate,
+                use_gpu=str(cfg["model"].get("device", "auto")).lower() != "cpu")
             wake_listener = WakeWordListener(
                 spotter=spotter, phrase=wk.get("phrase", "hey mynah"),
                 sensitivity=float(wk.get("sensitivity", 0.5)),
