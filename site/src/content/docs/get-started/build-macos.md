@@ -12,7 +12,7 @@ light dependencies, but **no model**; the model is fetched on first run into the
 Face cache.
 
 Apple Silicon (**arm64**) only. The Apple toolchain doesn't cross-compile and PyInstaller can't
-cross-build a `.app`, so this must run on a Mac (or a `macos-14` CI runner).
+cross-build a `.app`, so this must run on a Mac (or a `macos-15` CI runner).
 
 ## Prerequisites
 
@@ -117,7 +117,7 @@ so on first launch it downloads only the **speech model** into the shared Huggin
 
 ## CI builds this for you
 
-The `build-macos` job (on `macos-14`) in
+The `build-macos` job (on `macos-15`) in
 [`release.yml`](https://github.com/RSRaven/mynah/blob/master/.github/workflows/release.yml) runs
 all of the above on a tag: builds the pack, stages it into the bundle, builds + ad-hoc signs the
 `.app`, zips, merges the Metal component into `manifest.json`, and uploads everything to the
