@@ -13,7 +13,7 @@ name: release
 #                 exists) + the upstream CPU pack, both staged into the bundle, the PyInstaller
 #                 base, the portable zip, the Inno installer, and the manifest.json with the
 #                 vulkan/cpu/cuda packs.
-#   build-macos   (macos-14, Apple Silicon): the Metal pack (also Mynah-hosted; no upstream
+#   build-macos   (macos-15, Apple Silicon): the Metal pack (also Mynah-hosted; no upstream
 #                 Metal asset), staged into the .app bundle (ad-hoc signed, unsigned
 #                 distribution), and the SAME manifest with the Metal component merged in. Runs
 #                 after `build` and reuses its manifest so the published manifest carries every
@@ -170,7 +170,9 @@ jobs:
   # toolchain doesn't cross-compile and PyInstaller can't cross-build a .app.
   # ============================================================================
   build-macos:
-    runs-on: macos-14            # Apple Silicon (arm64)
+    runs-on: macos-15            # Apple Silicon (arm64); macos-14 was retired 2026-11-02
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"   # keep the macOS 14 floor the macos-14 builds had
     needs: build
     steps:
       - uses: actions/checkout@v5
