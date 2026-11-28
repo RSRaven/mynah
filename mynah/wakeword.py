@@ -5,8 +5,8 @@ pin the GPU and false-trigger constantly. Instead this is a cheap, VAD-gated spo
 
   * an energy-based :class:`Endpointer` finds utterance boundaries on the CPU (no model);
   * each *completed* short utterance is transcribed by a **tiny** whisper.cpp model
-    (:class:`TinyWhisperSpotter`, the same ``ggml-tiny.bin`` the multilingual LID gate
-    already downloads) and fuzzy-matched against the wake phrase;
+    (:class:`TinyWhisperSpotter`, the very in-process ``ggml-tiny`` context the multilingual
+    LID gate already holds, so no second copy) and fuzzy-matched against the wake phrase;
   * on a match we play the start cue and capture the *next* utterance (two-shot: say the
     phrase, pause, then dictate), handing the clip to the normal transcribe→insert path.
 
@@ -251,29 +251,61 @@ class WakeWordSpotter:
 
 
 class TinyWhisperSpotter(WakeWordSpotter):
-    """Spotter backed by a resident ``ggml-tiny`` whisper.cpp server (its own child process /
-    free port, separate from the main ASR model). Tiny on the GPU is ~75 MB VRAM and a few
-    tens of ms per VAD-gated clip, so spotting is cheap."""
+    """Spotter backed by the resident in-process ``ggml-tiny`` context — the same one the
+    multilingual LID holds (shared and refcounted in :mod:`mynah.whispercpp_native`), so
+    listening mode adds no second copy of the model. A few tens of ms per VAD-gated clip.
 
-    def __init__(self, binary_dir, model_path, samplerate: int = 16000) -> None:
-        from .transcriber.whispercpp_server import WhisperCppServer
+    Falls back to a tiny ``whisper-server`` child when the in-process path can't run: a
+    whisper.dll whose ``whisper_full_params`` layout the binding doesn't know, or audio
+    that isn't 16 kHz."""
 
-        self._server = WhisperCppServer(
-            model_path=str(model_path), binary_dir=str(binary_dir), samplerate=samplerate)
+    def __init__(self, binary_dir, model_path, samplerate: int = 16000,
+                 use_gpu: bool = True) -> None:
+        self._binary_dir = str(binary_dir)
+        self._model_path = str(model_path)
+        self._samplerate = samplerate
+        self._use_gpu = use_gpu
+        self._native = None
+        self._server = None
 
     def load(self) -> None:
+        from .whispercpp_native import NativeLID
+
+        if self._samplerate == 16000:
+            native = NativeLID(self._model_path, self._binary_dir, use_gpu=self._use_gpu)
+            native.load()
+            if native.can_transcribe:
+                self._native = native
+                return
+            native.unload()
+        from .transcriber.whispercpp_server import WhisperCppServer
+
+        self._server = WhisperCppServer(model_path=self._model_path,
+                                        binary_dir=self._binary_dir, samplerate=self._samplerate)
         self._server.load()
 
     def transcribe(self, audio: np.ndarray) -> str:
         # Language-agnostic: we only need the phonetic text to match the phrase.
+        if self._native is not None:
+            return self._native.transcribe(audio)
         return self._server.transcribe(audio, language=None)
 
     def unload(self) -> None:
-        self._server.unload()
+        if self._native is not None:
+            self._native.unload()
+            self._native = None
+        if self._server is not None:
+            self._server.unload()
+            self._server = None
 
     @property
     def description(self) -> str:
-        return f"tiny-whisper wake spotter [{self._server.description}]"
+        if self._native is not None:
+            accel = "GPU" if self._use_gpu else "CPU"
+            return f"tiny-whisper wake spotter [in-process whisper.cpp tiny ({accel}), shared]"
+        if self._server is not None:
+            return f"tiny-whisper wake spotter [{self._server.description}]"
+        return "tiny-whisper wake spotter (not loaded)"
 
 
 # --- the listener -------------------------------------------------------------------------

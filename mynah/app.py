@@ -1243,7 +1243,10 @@ class MynahApp:
         try:
             bdir = str(whispercpp_binary_dir(self.cfg["model"]))
             tiny = str(lid_model_path("tiny"))
-            spotter = TinyWhisperSpotter(bdir, tiny, samplerate=self.controller.samplerate)
+            # same device as the multilingual LID, so both share one resident tiny
+            spotter = TinyWhisperSpotter(
+                bdir, tiny, samplerate=self.controller.samplerate,
+                use_gpu=str(self.cfg["model"].get("device", "auto")).lower() != "cpu")
             # Mute the mic only long enough to swallow the start cue; if sound cues are off,
             # there's nothing to swallow, so listen immediately (mute = 0).
             from .wakeword import _POST_WAKE_MUTE_S

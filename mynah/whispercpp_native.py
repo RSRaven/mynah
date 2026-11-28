@@ -8,7 +8,9 @@ helpers, both on the **one GGML model format**:
 
   * :class:`NativeLID` — ``whisper_lang_auto_detect`` on a tiny GGML model. That call runs
     the encoder + one SOT-token decode only (no transcription), so a warm detect is cheap —
-    the encoder-only path the goal asks for.
+    the encoder-only path the goal asks for. Its ``transcribe()`` runs ``whisper_full`` on the
+    same context for the wake-word spotter. Holders of the same model share one resident
+    context (refcounted), so the LID and the spotter keep a single copy of tiny.
   * :class:`NativeVad` — whisper.cpp's bundled Silero VAD (``whisper_vad_*``) to find speech
     regions, replacing the Silero VAD that used to come in with faster-whisper.
 
@@ -65,6 +67,99 @@ class WhisperVadContextParams(ctypes.Structure):
         ("use_gpu", ctypes.c_bool),
         ("gpu_device", ctypes.c_int),
     ]
+
+
+class _Greedy(ctypes.Structure):
+    _fields_ = [("best_of", ctypes.c_int)]
+
+
+class _BeamSearch(ctypes.Structure):
+    _fields_ = [("beam_size", ctypes.c_int), ("patience", ctypes.c_float)]
+
+
+class WhisperFullParams(ctypes.Structure):
+    """``whisper_full_params`` as of whisper.cpp v1.9.1. Passed by value, so the layout must
+    match exactly: :func:`_full_params_layout_ok` checks it against the DLL at load time."""
+
+    _fields_ = [
+        ("strategy", ctypes.c_int),
+        ("n_threads", ctypes.c_int),
+        ("n_max_text_ctx", ctypes.c_int),
+        ("offset_ms", ctypes.c_int),
+        ("duration_ms", ctypes.c_int),
+        ("translate", ctypes.c_bool),
+        ("no_context", ctypes.c_bool),
+        ("no_timestamps", ctypes.c_bool),
+        ("single_segment", ctypes.c_bool),
+        ("print_special", ctypes.c_bool),
+        ("print_progress", ctypes.c_bool),
+        ("print_realtime", ctypes.c_bool),
+        ("print_timestamps", ctypes.c_bool),
+        ("token_timestamps", ctypes.c_bool),
+        ("thold_pt", ctypes.c_float),
+        ("thold_ptsum", ctypes.c_float),
+        ("max_len", ctypes.c_int),
+        ("split_on_word", ctypes.c_bool),
+        ("max_tokens", ctypes.c_int),
+        ("debug_mode", ctypes.c_bool),
+        ("audio_ctx", ctypes.c_int),
+        ("tdrz_enable", ctypes.c_bool),
+        ("suppress_regex", ctypes.c_char_p),
+        ("initial_prompt", ctypes.c_char_p),
+        ("carry_initial_prompt", ctypes.c_bool),
+        ("prompt_tokens", ctypes.c_void_p),
+        ("prompt_n_tokens", ctypes.c_int),
+        ("language", ctypes.c_char_p),
+        ("detect_language", ctypes.c_bool),
+        ("suppress_blank", ctypes.c_bool),
+        ("suppress_nst", ctypes.c_bool),
+        ("temperature", ctypes.c_float),
+        ("max_initial_ts", ctypes.c_float),
+        ("length_penalty", ctypes.c_float),
+        ("temperature_inc", ctypes.c_float),
+        ("entropy_thold", ctypes.c_float),
+        ("logprob_thold", ctypes.c_float),
+        ("no_speech_thold", ctypes.c_float),
+        ("greedy", _Greedy),
+        ("beam_search", _BeamSearch),
+        ("new_segment_callback", ctypes.c_void_p),
+        ("new_segment_callback_user_data", ctypes.c_void_p),
+        ("progress_callback", ctypes.c_void_p),
+        ("progress_callback_user_data", ctypes.c_void_p),
+        ("encoder_begin_callback", ctypes.c_void_p),
+        ("encoder_begin_callback_user_data", ctypes.c_void_p),
+        ("abort_callback", ctypes.c_void_p),
+        ("abort_callback_user_data", ctypes.c_void_p),
+        ("logits_filter_callback", ctypes.c_void_p),
+        ("logits_filter_callback_user_data", ctypes.c_void_p),
+        ("grammar_rules", ctypes.c_void_p),
+        ("n_grammar_rules", ctypes.c_size_t),
+        ("i_start_rule", ctypes.c_size_t),
+        ("grammar_penalty", ctypes.c_float),
+        ("vad", ctypes.c_bool),
+        ("vad_model_path", ctypes.c_char_p),
+        ("vad_params", WhisperVadParams),
+    ]
+
+
+def _full_params_layout_ok(L) -> bool:
+    """True when this DLL's ``whisper_full_params`` matches :class:`WhisperFullParams`.
+
+    Reads the library's own defaults through the heap copy it allocates at its true size. If a
+    whisper.cpp bump moves fields, the known values land elsewhere and in-process
+    transcription stays off, instead of a by-value call corrupting memory."""
+    p = L.whisper_full_default_params_by_ref(0)  # WHISPER_SAMPLING_GREEDY
+    if not p:
+        return False
+    try:
+        d = p.contents
+        return (d.n_max_text_ctx == 16384 and d.no_context and d.print_progress
+                and d.greedy.best_of == 5 and abs(d.entropy_thold - 2.4) < 1e-5
+                and abs(d.grammar_penalty - 100.0) < 1e-5
+                and d.vad_params.speech_pad_ms == 30
+                and abs(d.vad_params.samples_overlap - 0.1) < 1e-5)
+    finally:
+        L.whisper_free_params(p)
 
 
 # log levels we always drop (whisper.cpp is chatty on model load)
@@ -189,6 +284,23 @@ class _WhisperLib:
         L.whisper_vad_free_segments.restype = None
         L.whisper_vad_free.argtypes = [ctypes.c_void_p]
         L.whisper_vad_free.restype = None
+        # full transcription (the wake-word spotter), only if the struct layout matches
+        try:
+            L.whisper_full_default_params_by_ref.argtypes = [ctypes.c_int]
+            L.whisper_full_default_params_by_ref.restype = ctypes.POINTER(WhisperFullParams)
+            L.whisper_free_params.argtypes = [ctypes.POINTER(WhisperFullParams)]
+            L.whisper_free_params.restype = None
+            L.whisper_full_default_params.argtypes = [ctypes.c_int]
+            L.whisper_full_default_params.restype = WhisperFullParams
+            L.whisper_full.argtypes = [ctypes.c_void_p, WhisperFullParams, _C_FLOAT_P, ctypes.c_int]
+            L.whisper_full.restype = ctypes.c_int
+            L.whisper_full_n_segments.argtypes = [ctypes.c_void_p]
+            L.whisper_full_n_segments.restype = ctypes.c_int
+            L.whisper_full_get_segment_text.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            L.whisper_full_get_segment_text.restype = ctypes.c_char_p
+            self.full_ok = _full_params_layout_ok(L)
+        except AttributeError:  # a build without these exports
+            self.full_ok = False
 
 
 def _get_lib(binary_dir: str | os.PathLike) -> _WhisperLib:
@@ -207,6 +319,12 @@ def _as_float_ptr(audio: np.ndarray):
 
 
 # --- LID ----------------------------------------------------------------------------------
+
+# One resident context per (model, build, device), shared by every NativeLID that loads it:
+# the multilingual LID and the wake-word spotter hold the same tiny. key -> [ctx, lock, refs]
+_ctxs: dict[tuple, list] = {}
+_ctxs_lock = threading.Lock()
+
 
 class NativeLID:
     """Spoken-language detector backed by a resident tiny GGML model via ``whisper.dll``.
@@ -228,20 +346,60 @@ class NativeLID:
         self._lock = threading.Lock()
 
     def load(self) -> None:
+        if self._ctx is not None:
+            return
         if not self.model_path.is_file():
             raise FileNotFoundError(f"LID GGML model not found: {self.model_path}")
         self._lib = _get_lib(self.binary_dir)
         L = self._lib.lib
-        params = L.whisper_context_default_params()
-        params.use_gpu = bool(self.use_gpu)
-        params.gpu_device = int(self.gpu_device)
-        params.flash_attn = False
-        ctx = L.whisper_init_from_file_with_params(
-            str(self.model_path).encode("utf-8"), params)
-        if not ctx:
-            raise RuntimeError(f"whisper_init failed for {self.model_path}")
-        self._ctx = ctx
+        key = (str(self.model_path.resolve()), str(self.binary_dir.resolve()),
+               bool(self.use_gpu), int(self.gpu_device))
+        with _ctxs_lock:
+            entry = _ctxs.get(key)
+            if entry is None:
+                params = L.whisper_context_default_params()
+                params.use_gpu = bool(self.use_gpu)
+                params.gpu_device = int(self.gpu_device)
+                params.flash_attn = False
+                ctx = L.whisper_init_from_file_with_params(
+                    str(self.model_path).encode("utf-8"), params)
+                if not ctx:
+                    raise RuntimeError(f"whisper_init failed for {self.model_path}")
+                entry = _ctxs[key] = [ctx, threading.Lock(), 0]
+            entry[2] += 1
+        self._key = key
+        self._ctx, self._lock = entry[0], entry[1]
         self._n_lang = L.whisper_lang_max_id() + 1
+
+    @property
+    def can_transcribe(self) -> bool:
+        """True when this whisper.dll can run :meth:`transcribe` (known struct layout)."""
+        return self._lib is not None and self._lib.full_ok
+
+    def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
+        """Plain text of a short 16 kHz clip: ``whisper_full``, greedy, no timestamps, on the
+        shared context. Auto-detects the language unless one is pinned."""
+        if self._ctx is None or self._lib is None:
+            raise RuntimeError("NativeLID.load() must be called before transcribe().")
+        if not self._lib.full_ok:
+            raise RuntimeError("this whisper.dll's whisper_full_params layout is not supported")
+        if audio is None or len(audio) == 0:
+            return ""
+        L = self._lib.lib
+        arr, ptr = _as_float_ptr(audio)
+        params = L.whisper_full_default_params(0)  # WHISPER_SAMPLING_GREEDY
+        params.n_threads = self.n_threads
+        params.no_timestamps = True
+        params.single_segment = True
+        params.print_progress = False
+        params.print_timestamps = False
+        params.language = (language or "auto").encode("utf-8")
+        with self._lock:
+            if L.whisper_full(self._ctx, params, ptr, len(arr)) != 0:
+                return ""
+            text = b"".join(L.whisper_full_get_segment_text(self._ctx, i) or b""
+                            for i in range(L.whisper_full_n_segments(self._ctx)))
+        return text.decode("utf-8", "replace").strip()
 
     def detect(self, audio: np.ndarray) -> tuple[str | None, float]:
         if self._ctx is None or self._lib is None:
@@ -263,11 +421,19 @@ class NativeLID:
         return code.decode("utf-8"), float(probs[lang_id])
 
     def unload(self) -> None:
-        if self._ctx is not None and self._lib is not None:
-            try:
-                self._lib.lib.whisper_free(self._ctx)
-            except Exception:
-                pass
+        """Drop this holder's reference; the context is freed when the last holder goes."""
+        if self._ctx is None or self._lib is None:
+            return
+        with _ctxs_lock:
+            entry = _ctxs.get(self._key)
+            if entry is not None:
+                entry[2] -= 1
+                if entry[2] <= 0:
+                    del _ctxs[self._key]
+                    try:
+                        self._lib.lib.whisper_free(entry[0])
+                    except Exception:
+                        pass
         self._ctx = None
 
 
