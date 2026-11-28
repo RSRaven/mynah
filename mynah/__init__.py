@@ -1,3 +1,3 @@
 """Mynah — local, free push-to-talk voice typing."""
 
-__version__ = "0.5.4"
+__version__ = "0.5.5"
