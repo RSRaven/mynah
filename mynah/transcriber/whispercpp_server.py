@@ -64,9 +64,11 @@ def _multipart(fields: dict, wav: bytes) -> tuple[bytes, str]:
 
 
 def _clean(text: str) -> str:
-    keep = [ln for ln in (l.strip() for l in text.splitlines())
-            if ln and not _NOISE_RE.match(ln)]
-    return " ".join(keep).strip()
+    """Server text -> one line. The server puts a newline between segments, and a segment
+    can end mid-word (``"впевн\\nений."``): a new word brings its own leading space, so
+    segments are joined with nothing, never with a space."""
+    keep = [ln for ln in text.splitlines() if ln.strip() and not _NOISE_RE.match(ln)]
+    return " ".join("".join(keep).split())
 
 
 class WhisperCppServer(Transcriber):
