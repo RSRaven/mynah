@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -93,8 +94,18 @@ def _write_msg(f, msg: dict) -> None:
     f.flush()
 
 
+class _WorkerDied(RuntimeError):
+    pass
+
+
 class ParakeetTranscriber(Transcriber):
-    """Parakeet kept resident in a child process (see the module docstring for why)."""
+    """Parakeet kept resident in a child process (see the module docstring for why).
+
+    A worker that dies is started again on the next clip (and a clip it died on is retried
+    once). A worker that hangs is killed: 120 s for a load (like whisper-server), 30 s plus
+    twice the clip length for a clip. The worker exits by itself when the app dies."""
+
+    LOAD_TIMEOUT_S = 120.0
 
     def __init__(self, gguf_path, binary_dir) -> None:
         self.gguf_path = Path(gguf_path)
@@ -104,26 +115,53 @@ class ParakeetTranscriber(Transcriber):
         self._device = "?"
         self._warned_pin = False
 
+    def _worker_cmd(self) -> list[str]:
+        return [sys.executable, "-m", "mynah.transcriber.parakeet",
+                str(self.binary_dir), str(self.gguf_path), str(os.getpid())]
+
+    @staticmethod
+    def _clip_timeout(n_samples: int) -> float:
+        return 30.0 + 2.0 * n_samples / SR
+
     def load(self) -> None:
-        cmd = [sys.executable, "-m", "mynah.transcriber.parakeet",
-               str(self.binary_dir), str(self.gguf_path)]
         # The worker must import this same checkout of the package.
         root = str(Path(__file__).resolve().parents[2])
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             p for p in (root, os.environ.get("PYTHONPATH")) if p))
         self._proc = subprocess.Popen(
-            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+            self._worker_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            ready = _read_msg(self._proc.stdout)
-        except EOFError:
-            code = self._proc.wait(timeout=10)
-            self._proc = None
-            raise RuntimeError(f"parakeet worker exited during load (code {code})")
+            ready = self._exchange(None, self.LOAD_TIMEOUT_S)
+        except _WorkerDied as e:
+            raise RuntimeError(f"parakeet worker exited during load ({e})") from None
         if "error" in ready:
             self.unload()
             raise RuntimeError(f"parakeet load failed: {ready['error']}")
         self._device = ready.get("device", "?")
+
+    def _exchange(self, payload: bytes | None, timeout: float) -> dict:
+        """Send ``payload`` (if any) and read one reply. On a hang the timer kills the worker,
+        which makes the blocked read return. A dead or killed worker is reaped (_proc=None)."""
+        proc = self._proc
+        fired = threading.Event()
+        timer = threading.Timer(timeout, lambda: (fired.set(), proc.kill()))
+        timer.daemon = True
+        timer.start()
+        try:
+            if payload is not None:
+                proc.stdin.write(payload)
+                proc.stdin.flush()
+            return _read_msg(proc.stdout)
+        except (OSError, EOFError, ValueError):
+            proc.kill()
+            code = proc.wait()
+            self._proc = None
+            if fired.is_set():
+                raise TimeoutError(f"parakeet worker hung for {timeout:.0f}s; killed it") from None
+            raise _WorkerDied(f"code {code}") from None
+        finally:
+            timer.cancel()
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
         if language and not self._warned_pin:
@@ -131,13 +169,21 @@ class ParakeetTranscriber(Transcriber):
             self._warned_pin = True
         if audio is None or len(audio) == 0:
             return ""
-        if self._proc is None:
-            raise RuntimeError("parakeet worker is not running")
         pcm = np.ascontiguousarray(audio, dtype="<f4")
+        payload = struct.pack("<I", len(pcm)) + pcm.tobytes()
         with self._lock:
-            self._proc.stdin.write(struct.pack("<I", len(pcm)) + pcm.tobytes())
-            self._proc.stdin.flush()
-            reply = _read_msg(self._proc.stdout)
+            for attempt in (1, 2):
+                if self._proc is None:  # killed after a hang or a death: start it again
+                    print("! parakeet worker is not running; starting it again.")
+                    self.load()
+                try:
+                    reply = self._exchange(payload, self._clip_timeout(len(pcm)))
+                    break
+                except _WorkerDied as e:
+                    if attempt == 2:
+                        raise RuntimeError(f"parakeet worker died twice on this clip ({e})") \
+                            from None
+                    print(f"! parakeet worker died ({e}); retrying the clip once.")
         if "error" in reply:
             raise RuntimeError(f"parakeet: {reply['error']}")
         return " ".join(reply.get("text", "").split())
@@ -261,7 +307,24 @@ class _ParakeetLib:
         self.lib.transcribe_model_free(self.model)
 
 
-def _serve(binary_dir: str, gguf: str) -> int:
+def _exit_with_parent(ppid: int) -> None:
+    """Thread: end this worker when the app process ends, even mid-load (a hung or slow
+    native load never reads the pipe, so it would not see the pipe close)."""
+    if sys.platform == "win32":
+        k32 = ctypes.WinDLL("kernel32")
+        k32.OpenProcess.restype = ctypes.c_void_p
+        h = k32.OpenProcess(0x00100000, False, ppid)  # SYNCHRONIZE
+        if h:
+            k32.WaitForSingleObject(ctypes.c_void_p(h), 0xFFFFFFFF)
+    else:
+        while os.getppid() == ppid:
+            time.sleep(1)
+    os._exit(1)
+
+
+def _serve(binary_dir: str, gguf: str, ppid: int | None = None) -> int:
+    if ppid:
+        threading.Thread(target=_exit_with_parent, args=(ppid,), daemon=True).start()
     # The pipe protocol owns fd 1: move everything else (Python and native prints) to stderr.
     out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
@@ -293,4 +356,4 @@ def _serve(binary_dir: str, gguf: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(_serve(sys.argv[1], sys.argv[2]))
+    sys.exit(_serve(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else None))
