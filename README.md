@@ -183,8 +183,10 @@ your actual dictation runs `large-v3`.
 
 A single Whisper pass commits to one language per clip. With **Multilingual** on, a cheap
 language check runs first; single-language clips take the fast path, and only clips that
-actually mix languages are split and transcribed **each part in its own language**. Toggle it
-in Settings, with `--no-multilingual`, or `multilingual = false` under `[language]`.
+actually mix languages are split and transcribed **each part in its own language**. The language
+check can't tell Ukrainian from Russian, so a press that mixes only those two is transcribed in
+one pass. Toggle it in Settings, with `--no-multilingual`, or `multilingual = false` under
+`[language]`.
 
 ---
 
