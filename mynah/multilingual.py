@@ -56,7 +56,6 @@ class Segment:
     end: int
     lid_label: str | None  # the LID's label (for grouping only — NOT the output language)
     text: str = ""
-    sure: bool = True      # False: the LID was below _LID_MIN_PROB (see _resolve_unsure)
 
     @property
     def start_s(self) -> float:
@@ -75,24 +74,6 @@ _SAME_GROUP = {"uk": "ru"}
 
 def _group(label: str | None) -> str | None:
     return _SAME_GROUP.get(label, label)
-
-
-def _resolve_unsure(segs: list[Segment]) -> list[Segment]:
-    """An unsure segment between two sure parts of the SAME language takes that language (a
-    hesitation inside one sentence). Anywhere else it keeps its own low-confidence label, so
-    the boundary is still cut: a false full stop is better than words the engine drops
-    because they were glued to a part in another language. A crumb shorter than
-    _MIN_SEGMENT_S is no evidence (the last 0.3 s of a Ukrainian sentence read as "en")."""
-    min_len = int(_MIN_SEGMENT_S * SR)
-    sure = [s.lid_label if s.sure and s.end - s.start >= min_len else None for s in segs]
-    for i, seg in enumerate(segs):
-        if seg.sure:
-            continue
-        left = next((lab for lab in reversed(sure[:i]) if lab is not None), None)
-        right = next((lab for lab in sure[i + 1:] if lab is not None), None)
-        if left is not None and left == right:
-            seg.lid_label = left
-    return segs
 
 
 def _merge_same_language(segs: list[Segment]) -> list[Segment]:
@@ -259,7 +240,7 @@ class MultilingualCoordinator:
         for v in vad:
             raw.extend(self._split_vad_segment(audio, int(v["start"]), int(v["end"])))
 
-        merged = _merge_same_language(_resolve_unsure(raw))
+        merged = _merge_same_language(raw)
 
         # Fold any sub-_MIN_SEGMENT_S sliver into its neighbour so we never transcribe a
         # near-empty crumb (which whisper tends to hallucinate on).
@@ -277,8 +258,8 @@ class MultilingualCoordinator:
         length = end - start
         win = int(_SUBWIN_S * SR)
         if length <= win:  # too short to slide — one label for the whole thing
-            lab, prob = self._lid.detect(audio[start:end])
-            return [Segment(start, end, _group(lab), sure=prob >= _LID_MIN_PROB)]
+            lab, _ = self._lid.detect(audio[start:end])
+            return [Segment(start, end, _group(lab))]
 
         hop = int(_SUBHOP_S * SR)
         centers: list[int] = []
@@ -294,7 +275,7 @@ class MultilingualCoordinator:
                 labels.append(_group(lab))
             pos += hop
         if not labels:
-            return [Segment(start, end, None, sure=False)]
+            return [Segment(start, end, None)]
 
         labels = _absorb_singletons(labels)  # kill isolated LID flips at noisy boundaries
         subs: list[Segment] = []
