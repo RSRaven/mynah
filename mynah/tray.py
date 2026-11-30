@@ -138,7 +138,8 @@ class Tray:
                 PARAKEET_LABEL,
                 (lambda _i, _it: self.app.select_model(PARAKEET_NAME)),
                 checked=(lambda _it: self.app.is_active_model(PARAKEET_NAME)),
-                visible=parakeet_dir() is not None,
+                # The frozen app can't start the worker (it runs "python -m").
+                visible=parakeet_dir() is not None and not getattr(sys, "frozen", False),
             ),
             Item("Settings…", lambda _i, _it: self.app.open_settings(), default=True),
             Item("Open config file…", lambda _i, _it: self.app.open_config()),
