@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__
 from .config import DEFAULTS, update_config_values, write_default_config
 from .platform_layer import app_data_dir, config_path
+from .transcriber.parakeet import PARAKEET_NAME
 
 # Every language Whisper transcribes (code → display name), so the picker can offer them
 # all. Mirrors whisper.tokenizer.LANGUAGES (kept inline so building the menu needs no heavy
@@ -586,7 +587,9 @@ class MynahApp:
             changed = self.cfg["model"]["name"] != name
             self.cfg["model"]["name"] = name
             print(f"OK {new.description} — loaded in {time.time() - t0:.2f}s")
-            if changed:
+            # The experimental Parakeet pick is session-only: the config (shared with the
+            # installed app) keeps the whisper model, so a restart never lands on Parakeet.
+            if changed and name != PARAKEET_NAME:
                 try:
                     update_config_values({"model": {"name": name}}, self.cfgpath)
                 except Exception as e:
@@ -825,7 +828,7 @@ class MynahApp:
             if n not in names:
                 names.append(n)
         cur = self.current_model()
-        if cur not in names:
+        if cur not in names and cur != PARAKEET_NAME:  # Parakeet is picked from the tray only
             names.insert(0, cur)
         return names
 
