@@ -243,6 +243,11 @@ def build_transcriber(model_cfg: dict) -> Transcriber:
     to it (the active acceleration is whatever build ``binary_dir`` holds). Raises with
     install guidance if the binary/model aren't present (no second engine to fall back to).
     """
+    from .parakeet import PARAKEET_NAME, build_parakeet
+
+    if model_cfg.get("name") == PARAKEET_NAME:  # experimental, needs MYNAH_PARAKEET_DIR
+        return build_parakeet()
+
     engine = str(model_cfg.get("engine", "auto")).lower()
     if engine in _LEGACY_ALIASES:
         print(f"! engine '{engine}' is from the dual-engine era; Mynah is now "
