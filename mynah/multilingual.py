@@ -66,13 +66,37 @@ class Segment:
         return round(self.end / SR, 2)
 
 
+# The tiny LID can't tell Ukrainian from Russian (it flips between them inside one
+# Ukrainian sentence), so for grouping they are one label; the engine still auto-detects
+# each part's real language. A ru<->uk switch was never visible to this LID anyway.
+_SAME_GROUP = {"uk": "ru"}
+
+
+def _group(label: str | None) -> str | None:
+    return _SAME_GROUP.get(label, label)
+
+
+def _merge_same_language(segs: list[Segment]) -> list[Segment]:
+    """Join neighbours with the same label (a language spoken across a pause); an unlabelled
+    (unsure) segment joins its neighbour rather than starting a new part."""
+    out: list[Segment] = []
+    for seg in segs:
+        if out and (seg.lid_label is None or out[-1].lid_label in (None, seg.lid_label)):
+            out[-1].end = seg.end
+            out[-1].lid_label = out[-1].lid_label or seg.lid_label
+        else:
+            out.append(seg)
+    return out
+
+
 def _absorb_singletons(labels: list[str]) -> list[str]:
     """Smooth a per-window LID sequence: drop length-1 runs (isolated flips the tiny model
     produces near a language boundary) by folding them into the previous run — so one noisy
     window can't manufacture a spurious sub-segment. A real switch shows up as a run of ≥2
     windows (with the 1 s hop, that's any segment ≳1.5 s; sub-second switches are out of
-    scope per the goal)."""
-    if len(labels) < 3:
+    scope per the goal). Also with only two windows ([uk, ru] is one flip, not a switch), and
+    a singleton joins the label already decided before it, so flips can't swap places."""
+    if len(labels) < 2:
         return labels
     runs: list[list] = []
     for lab in labels:
@@ -83,7 +107,7 @@ def _absorb_singletons(labels: list[str]) -> list[str]:
     out: list[str] = []
     for idx, (lab, cnt) in enumerate(runs):
         if cnt == 1 and len(runs) > 1:
-            lab = runs[idx - 1][0] if idx > 0 else runs[idx + 1][0]
+            lab = out[-1] if out else runs[idx + 1][0]
         out.extend([lab] * cnt)
     return out
 
@@ -208,7 +232,7 @@ class MultilingualCoordinator:
                 w = span[start:start + win]
             lab, prob = self._lid.detect(w)
             if lab is not None and prob >= _LID_MIN_PROB:
-                labels.append(lab)
+                labels.append(_group(lab))
         return len(set(labels)) >= 2
 
     # --- segmentation -------------------------------------------------------
@@ -219,14 +243,7 @@ class MultilingualCoordinator:
         for v in vad:
             raw.extend(self._split_vad_segment(audio, int(v["start"]), int(v["end"])))
 
-        # Merge consecutive same-label segments (a language spoken across a pause, or two
-        # adjacent sub-windows the LID agreed on).
-        merged: list[Segment] = []
-        for seg in raw:
-            if merged and merged[-1].lid_label == seg.lid_label:
-                merged[-1].end = seg.end
-            else:
-                merged.append(seg)
+        merged = _merge_same_language(raw)
 
         # Fold any sub-_MIN_SEGMENT_S sliver into its neighbour so we never transcribe a
         # near-empty crumb (which whisper tends to hallucinate on).
@@ -237,26 +254,28 @@ class MultilingualCoordinator:
                 out[-1].end = seg.end
             else:
                 out.append(seg)
-        return out
+        return _merge_same_language(out)  # a fold can leave two same-label neighbours
 
     def _split_vad_segment(self, audio: np.ndarray, start: int, end: int) -> list[Segment]:
         """Label a speech segment with a sliding LID window; cut where the language changes."""
         length = end - start
         win = int(_SUBWIN_S * SR)
         if length <= win:  # too short to slide — one label for the whole thing
-            lab, _ = self._lid.detect(audio[start:end])
-            return [Segment(start, end, lab)]
+            lab, prob = self._lid.detect(audio[start:end])
+            # An unsure label (None) joins its neighbour instead of starting a new part.
+            return [Segment(start, end, _group(lab) if prob >= _LID_MIN_PROB else None)]
 
         hop = int(_SUBHOP_S * SR)
         centers: list[int] = []
         labels: list[str] = []
         pos = 0
-        while pos < length:
-            w = audio[start + pos:start + min(pos + win, length)]
-            lab, prob = self._lid.detect(w)
+        # Full windows only: a short tail window gets random labels (es, ja, de…) that cut
+        # a sentence with no pause.
+        while pos + win <= length:
+            lab, prob = self._lid.detect(audio[start + pos:start + pos + win])
             if lab is not None and prob >= _LID_MIN_PROB:
-                centers.append(start + pos + min(win, length - pos) // 2)
-                labels.append(lab)
+                centers.append(start + pos + win // 2)
+                labels.append(_group(lab))
             pos += hop
         if not labels:
             return [Segment(start, end, None)]
