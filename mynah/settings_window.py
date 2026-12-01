@@ -486,20 +486,33 @@ class SettingsWindow:
         if pos:
             # Set size + position in ONE call. The window is still withdrawn here, so reading
             # winfo_x/winfo_y back gives 0,0 (that sent every re-open to the top-left corner).
-            x, y = self._on_screen(pos[0], pos[1], w, h, sw, sh)
+            x, y = self._on_screen(root, pos[0], pos[1], w, h, sw, sh)
         else:
             x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 4)
         root.geometry(f"{w}x{h}+{x}+{y}")
 
     @staticmethod
-    def _on_screen(x: int, y: int, w: int, h: int, sw: int, sh: int) -> tuple[int, int]:
-        """Move a remembered top-left so the whole w×h window is on a screen: the monitor at
-        (or nearest to) its centre on Windows, Tk's screen elsewhere. A position saved on a
-        monitor that is gone now comes back onto one that is left."""
-        from .platform_layer import monitor_work_area
+    def _on_screen(root, x: int, y: int, w: int, h: int, sw: int, sh: int) -> tuple[int, int]:
+        """Keep a remembered top-left exactly as it is while the window's title bar is on a
+        screen (so it can be dragged), even if the rest hangs off an edge or spans two monitors.
+        Only when it is not (e.g. its monitor is gone) pull it onto the nearest monitor's work
+        area, with room for the title bar and borders, so the whole window fits. Windows asks
+        each monitor; elsewhere Tk's one screen is used."""
+        from .platform_layer import monitor_work_area, window_frame_size
 
-        left, top, right, bottom = monitor_work_area(x + w // 2, y + h // 2) or (0, 0, sw, sh)
-        return (max(left, min(x, right - w)), max(top, min(y, bottom - h)))
+        def work_area(px: int, py: int) -> tuple[int, int, int, int]:
+            return monitor_work_area(px, py) or (0, 0, sw, sh)
+
+        def on_screen(px: int, py: int) -> bool:
+            left, top, right, bottom = work_area(px, py)
+            return left <= px < right and top <= py < bottom
+
+        fw, fh = window_frame_size(root.wm_frame(), w, h, x + w // 2, y + h // 2)
+        title_y = y + 10                               # inside the title bar
+        if any(on_screen(px, title_y) for px in (x + 40, x + fw // 2, x + fw - 40)):
+            return x, y
+        left, top, right, bottom = work_area(x + fw // 2, y + fh // 2)
+        return (max(left, min(x, right - fw)), max(top, min(y, bottom - fh)))
 
     def _on_configure(self, event) -> None:
         """Flag a genuine user resize (dragging an edge) so its size is persisted on close.

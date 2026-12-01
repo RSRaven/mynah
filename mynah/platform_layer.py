@@ -143,11 +143,22 @@ def paste_modifier():
     return Key.cmd if sys.platform == "darwin" else Key.ctrl
 
 
+def _monitor_at(x: int, y: int):
+    """Windows: (user32, HMONITOR) of the monitor at or nearest to the point (x, y)."""
+    import ctypes
+    from ctypes import wintypes
+
+    u = ctypes.windll.user32
+    u.MonitorFromPoint.restype = wintypes.HMONITOR
+    u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    return u, u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # MONITOR_DEFAULTTONEAREST
+
+
 def monitor_work_area(x: int, y: int) -> tuple[int, int, int, int] | None:
-    """Windows: the work area (left, top, right, bottom) of the monitor at or nearest to the
-    point (x, y), in the same pixels Tk uses (the process is DPI-aware). A second monitor that
-    is gone resolves to the nearest one that is left. None elsewhere / on failure: the caller
-    then uses Tk's own screen size."""
+    """Windows: the work area (left, top, right, bottom: the monitor minus the taskbar) of the
+    monitor at or nearest to the point (x, y), in the same pixels Tk uses (the process is
+    DPI-aware). A second monitor that is gone resolves to the nearest one that is left.
+    None elsewhere / on failure: the caller then uses Tk's own screen size."""
     if sys.platform != "win32":
         return None
     try:
@@ -158,10 +169,7 @@ def monitor_work_area(x: int, y: int) -> tuple[int, int, int, int] | None:
             _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
                         ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
-        u = ctypes.windll.user32
-        u.MonitorFromPoint.restype = wintypes.HMONITOR
-        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
-        mon = u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # MONITOR_DEFAULTTONEAREST
+        u, mon = _monitor_at(x, y)
         info = _MonitorInfo()
         info.cbSize = ctypes.sizeof(_MonitorInfo)
         if not mon or not u.GetMonitorInfoW(mon, ctypes.byref(info)):
@@ -170,6 +178,32 @@ def monitor_work_area(x: int, y: int) -> tuple[int, int, int, int] | None:
         return r.left, r.top, r.right, r.bottom
     except Exception:
         return None
+
+
+def window_frame_size(frame_id: str, w: int, h: int, x: int, y: int) -> tuple[int, int]:
+    """The OUTER size (title bar + borders) of a Tk window whose client area is w×h, on the
+    monitor at or nearest to (x, y). Tk's "+x+y" places this outer frame. ``frame_id`` is
+    ``root.wm_frame()`` (the window exists even while withdrawn). Windows only; elsewhere, or
+    on failure, (w, h)."""
+    if sys.platform != "win32":
+        return w, h
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        u, mon = _monitor_at(x, y)
+        dpi_x, dpi_y = wintypes.UINT(96), wintypes.UINT(96)
+        ctypes.windll.shcore.GetDpiForMonitor(mon, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y))
+        hwnd = int(frame_id, 16)
+        style = u.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF    # GWL_STYLE
+        exstyle = u.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF  # GWL_EXSTYLE
+        r = wintypes.RECT(0, 0, int(w), int(h))
+        if not u.AdjustWindowRectExForDpi(ctypes.byref(r), wintypes.DWORD(style), False,
+                                          wintypes.DWORD(exstyle), dpi_x.value):
+            return w, h
+        return r.right - r.left, r.bottom - r.top
+    except Exception:
+        return w, h
 
 
 # --- "run at login" ----------------------------------------------------------
