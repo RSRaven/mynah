@@ -123,7 +123,11 @@ class WhisperCppServer(Transcriber):
             # app is windowed). 0 on non-Windows.
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        self._wait_ready()
+        try:
+            self._wait_ready()
+        except BaseException:
+            self.unload()  # a server that never came up must not stay behind
+            raise
         # Warm the CUDA graph so the first real utterance isn't the slow one.
         try:
             self.transcribe(np.zeros(self.samplerate, dtype=np.float32))
