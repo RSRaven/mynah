@@ -221,6 +221,26 @@ def _format_toml_value(value) -> str:
     raise TypeError(f"Can't persist {type(value).__name__} to TOML: {value!r}")
 
 
+def _comment_start(rest: str) -> int:
+    """Index of the ``#`` that starts an inline comment in a TOML value, or -1. A ``#`` inside
+    a quoted string (a path like ``C:/models/#1/a.gguf``) is not a comment."""
+    quote = None
+    i = 0
+    while i < len(rest):
+        c = rest[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1  # skip the escaped character
+            elif c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c == "#":
+            return i
+        i += 1
+    return -1
+
+
 def update_config_values(updates: dict, path: str | Path | None = None) -> Path:
     """Persist a few scalar settings to the user's TOML, preserving its comments.
 
@@ -253,7 +273,7 @@ def update_config_values(updates: dict, path: str | Path | None = None) -> Path:
             if not km:
                 continue
             rest = km.group("rest")
-            hash_idx = rest.find("#")  # safe: our scalar values never contain '#'
+            hash_idx = _comment_start(rest)
             if hash_idx == -1:
                 trailing = ""
             else:  # keep the inline comment (and the whitespace run before it)
