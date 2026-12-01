@@ -1233,8 +1233,19 @@ class MynahApp:
 
     def _maybe_start_wakeword(self) -> None:
         """Start listening mode if the user wants it and the engine/tiny model are present."""
-        if self._wakeword_enabled and self._wakeword is None and self.wakeword_available():
+        if not self._wakeword_enabled or self._wakeword is not None:
+            return
+        if self.wakeword_available():
             self._start_wakeword()
+        elif not self._engine_installed():
+            # The spotter is whisper.cpp tiny: it needs the whisper.cpp pack even when the
+            # dictation model is Parakeet. Say so instead of skipping silently.
+            from .transcriber import whispercpp_binary_dir
+
+            msg = ("Listening mode can't start: the whisper.cpp engine is missing "
+                   f"({whispercpp_binary_dir(self.cfg['model'])}).")
+            print(f"! {msg}")
+            self.tray.notify(msg, "Mynah")
 
     def _start_wakeword(self) -> None:
         if self._wakeword is not None:
