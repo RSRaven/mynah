@@ -1,4 +1,4 @@
-"""Engine-agnostic multilingual dictation coordinator (goals/multilingual-dictation.md).
+"""Engine-agnostic multilingual dictation coordinator.
 
 Wraps the *active* ``Transcriber`` (passed in per call, so model swaps need no rewrapping)
 and an LID. A cheap language-ID **gate** keeps single-language clips on today's fast
