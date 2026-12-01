@@ -566,6 +566,7 @@ class MynahApp:
         self._loading = True
         self._loading_name = name
         self._model_error = None
+        prev = None  # the model unloaded for this switch, restored if the new one fails
         try:
             self.tray.set_status(LOADING)
             self.tray.refresh_menu()
@@ -574,15 +575,18 @@ class MynahApp:
             verb = "Loading" if not self._model_ready else "Switching →"
             print(f"{verb} model '{name}' ...")
             t0 = time.time()
+            # Construct first (cheap; raises FileNotFoundError on a missing file) so a missing
+            # model never costs the loaded one.
+            new = build_transcriber(model_cfg)
             # Free the current engine's VRAM *before* loading the replacement. A single 8 GB
             # GPU can't hold two large models at once — loading the new one first (≈6 GB peak
             # for two large-v3) makes whisper-server abort. Accepts a brief no-engine window
             # (a hotkey press then just says "loading"); the model lock keeps it safe.
             if self.transcriber is not None:
+                prev = self.current_model()
                 self.controller.swap_transcriber(None)  # clears the ref + unloads under lock
                 self.transcriber = None
                 self._model_ready = False
-            new = build_transcriber(model_cfg)
             new.load()
             self.controller.swap_transcriber(new)
             self.transcriber = new
@@ -610,12 +614,20 @@ class MynahApp:
             self._model_error = str(e)
             print(f"X Model '{name}' isn't installed: {e}")
             self.tray.set_status(IDLE)
-            self._enter_setup()
+            if prev and prev != name:
+                self._restore_model(prev)
+            if self._model_ready:  # a model still runs: say why, no setup screen
+                self._progress_done(f"Couldn't load {self.model_label(name)}: {e}")
+            else:
+                self._enter_setup()
         except Exception as e:
             self._model_error = str(e)
-            keep = self.current_model() if self._model_ready else "none"
-            print(f"X Failed to load '{name}': {e} — keeping {keep}")
+            print(f"X Failed to load '{name}': {e}")
+            self._progress_done(f"Couldn't load {self.model_label(name)}: {e}")
+            self.tray.notify(f"Couldn't load {self.model_label(name)}: {e}", "Mynah")
             self.tray.set_status(ERROR)
+            if prev and prev != name:
+                self._restore_model(prev)  # the failed load unloaded it; bring it back
             time.sleep(1.5)
             self.tray.set_status(IDLE)
         finally:
@@ -623,6 +635,22 @@ class MynahApp:
             self._loading_name = None
             self.tray.refresh_menu()
             self._switching.release()
+
+    def _restore_model(self, name: str) -> None:
+        """Load ``name`` again after a failed switch (the config still names it)."""
+        from .transcriber import build_transcriber
+
+        try:
+            model_cfg = copy.deepcopy(self.cfg["model"])
+            model_cfg["name"] = name
+            old = build_transcriber(model_cfg)
+            old.load()
+            self.controller.swap_transcriber(old)
+            self.transcriber = old
+            self._model_ready = True
+            print(f"OK kept {name}")
+        except Exception as e:
+            print(f"X couldn't load {name} again: {e}")
 
     # --- Settings: backend + Models panel + downloads --------
 
