@@ -38,6 +38,7 @@ DEFAULTS: dict = {
         "device": "auto",          # auto | cpu (also picks GPU vs CPU for the LID gate)
         "vad": True,               # legacy faster-whisper knob — ignored by whisper.cpp
         "beam_size": 5,            # legacy faster-whisper knob — whisper.cpp server uses greedy
+        "custom_files": [],        # your own .bin / .gguf model files (Settings, Add a model file)
     },
     "language": {
         "mode": "auto",            # auto | fixed
@@ -105,6 +106,9 @@ device = "auto"                 # auto | cpu (also selects GPU vs CPU for the mu
 # whispercpp_dir = ""
 # whispercpp_model = ""
 # compute_type / vad / beam_size are legacy faster-whisper knobs and are ignored by whisper.cpp.
+# Your own model files (Settings → Models → "Add a model file…"): .bin runs on whisper.cpp,
+# .gguf on transcribe.cpp. Mynah never copies or deletes them.
+# custom_files = []
 
 [hardware]
 # Which engine pack to run. auto = best installed (default GPU backend = Vulkan on PC for

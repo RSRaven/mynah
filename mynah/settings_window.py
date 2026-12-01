@@ -26,6 +26,8 @@ _ICON_PNG = _ASSETS / "tray-idle.png"      # blue VT badge (fallback for non-Win
 
 
 _NO_PIN_NOTE = "Parakeet detects the language itself; it can't pin one."
+_MODEL_FILETYPES = [("Model files", "*.bin *.gguf"), ("Whisper model (GGML)", "*.bin"),
+                    ("transcribe.cpp model (GGUF)", "*.gguf")]
 
 
 class SettingsWindow:
@@ -199,6 +201,7 @@ class SettingsWindow:
         models_lf = ttk.LabelFrame(frm, text="Models", padding=8)
         models_lf.grid(row=r, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 6))
         r += 1
+        self._w["models_lf"] = models_lf
         self._build_models_panel(tk, ttk, models_lf)
 
         # --- Backend selector ----------------------------------------------
@@ -360,21 +363,31 @@ class SettingsWindow:
         self._poll()
 
     def _build_models_panel(self, tk, ttk, parent) -> None:
-        """One row per catalog model: name · status · Download/Use · Remove, with a shared
-        progress bar + status line below."""
+        """One row per catalog model: name · status · Download/Use · Remove (Forget for the
+        user's own file), an "Add a model file…" button, and a shared progress bar + status
+        line below."""
         for i, name in enumerate(self.app.model_catalog()):
-            ttk.Label(parent, text=name, width=20).grid(row=i, column=0, sticky="w", pady=2)
+            label = self.app.model_label(name)
+            if len(label) > 22:
+                label = label[:21] + "…"
+            ttk.Label(parent, text=label, width=20).grid(row=i, column=0, sticky="w", pady=2)
             st = ttk.Label(parent, text="", width=18, foreground="#555")
             st.grid(row=i, column=1, sticky="w", padx=6)
             action = ttk.Button(parent, text="…", width=10,
                                 command=lambda n=name: self._on_model_action(n))
             action.grid(row=i, column=2, padx=2)
-            remove = ttk.Button(parent, text="Remove", width=8,
-                                command=lambda n=name: self._on_remove(n))
+            custom = self.app.is_custom_model(name)
+            remove = ttk.Button(parent, text="Forget" if custom else "Remove", width=8,
+                                command=(lambda n=name: self._on_forget(n)) if custom
+                                else (lambda n=name: self._on_remove(n)))
             remove.grid(row=i, column=3, padx=2)
-            self._model_rows[name] = {"status": st, "action": action, "remove": remove}
+            self._model_rows[name] = {"status": st, "action": action, "remove": remove,
+                                      "custom": custom}
 
         n = len(self._model_rows)
+        ttk.Button(parent, text="Add a model file…", command=self._on_add_file).grid(
+            row=n, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        n += 1
         pb = ttk.Progressbar(parent, mode="determinate", maximum=100, length=320)
         pb.grid(row=n, column=0, columnspan=4, sticky="ew", pady=(8, 2))
         pstatus = ttk.Label(parent, text="", foreground="#1769aa", wraplength=360)
@@ -552,6 +565,38 @@ class SettingsWindow:
                 "This also fetches the engine pack and the small multilingual weights if "
                 "they aren't present yet."):
             self.app.download_model(name)
+
+    def _on_add_file(self) -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(parent=self._root, title="Add a model file",
+                                          filetypes=_MODEL_FILETYPES)
+        if not path:
+            return
+        err = self.app.add_model_file(path)
+        if err:
+            self._messagebox.showerror("Mynah", err)
+            return
+        self._rebuild_models_panel()
+
+    def _on_forget(self, name: str) -> None:
+        self.app.forget_model_file(name)
+        self._rebuild_models_panel()
+
+    def _rebuild_models_panel(self) -> None:
+        """Rebuild the Models rows after the list of the user's files changed."""
+        import tkinter as tk
+        from tkinter import ttk
+
+        parent = self._w.get("models_lf")
+        if parent is None:
+            return
+        for child in parent.winfo_children():
+            child.destroy()
+        self._model_rows = {}
+        self._pulsing = False
+        self._build_models_panel(tk, ttk, parent)
+        self._sync_models()
 
     def _on_remove(self, name: str) -> None:
         if not self.app.model_is_installed(name):
@@ -930,14 +975,18 @@ class SettingsWindow:
                 self._conf(row["action"], text="Loading…", state="disabled")
             elif active:
                 self._conf(row["action"], text="Active", state="disabled")
+            elif row["custom"]:  # the user's file: Use, or nothing to do when it's gone
+                self._conf(row["action"], text="Use",
+                           state=("disabled" if (busy or not installed) else "normal"))
             elif installed:
                 self._conf(row["action"], text="Use", state=("disabled" if busy else "normal"))
             else:
                 self._conf(row["action"], text="Download",
                            state=("disabled" if busy else "normal"))
             self._conf(row["remove"],
-                       state=("normal" if (installed and not active and name != loading
-                                           and not busy) else "disabled"))
+                       state=("normal" if ((installed or row["custom"]) and not active
+                                           and name != loading and not busy)
+                              else "disabled"))
 
         st = self.app.progress_state()
         pb, ps = self._w.get("progress"), self._w.get("pstatus")

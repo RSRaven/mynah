@@ -549,7 +549,7 @@ class MynahApp:
             return
         if name == self.current_model() and self._model_ready:
             return
-        if name == PARAKEET_NAME and not self._parakeet_pack_present():
+        if self._uses_transcribecpp(name) and not self._parakeet_pack_present():
             self.download_model(name)  # installs the transcribe.cpp pack first, then loads
             return
         if not self._switching.acquire(blocking=False):
@@ -804,6 +804,7 @@ class MynahApp:
         for n in models.installed_asr_models():
             if n not in names:
                 names.append(n)
+        names += [f for f in self.custom_model_files() if f not in names]
         cur = self.current_model()
         if cur not in names:
             names.insert(0, cur)
@@ -812,6 +813,8 @@ class MynahApp:
     def model_status_text(self, name: str) -> str:
         from . import models
 
+        if self.is_custom_model(name):
+            return "your file" if self.model_is_installed(name) else "file not found"
         installed, size = models.model_status(name)
         gb = size / 1e9
         if installed:
@@ -821,13 +824,72 @@ class MynahApp:
     def model_is_installed(self, name: str) -> bool:
         from . import models
 
+        if self.is_custom_model(name):
+            try:
+                return Path(name).is_file()
+            except OSError:
+                return False
         return models.model_status(name)[0]
+
+    # the user's own model files -------------------------------------------
+
+    def custom_model_files(self) -> list[str]:
+        return [str(p) for p in (self.cfg["model"].get("custom_files") or [])]
+
+    def is_custom_model(self, name: str) -> bool:
+        from .transcriber import is_model_file
+
+        return is_model_file(name)
+
+    def model_label(self, name: str) -> str:
+        """The row label: the file name for the user's own file, else the model name."""
+        return Path(name).name if self.is_custom_model(name) else name
+
+    def add_model_file(self, path: str) -> str | None:
+        """Add the user's own .bin / .gguf to the Models list (Mynah never copies it).
+        Returns an error message, or None when it was added."""
+        from .transcriber import engine_for_file
+
+        path = str(Path(path))
+        try:
+            engine_for_file(path)
+        except ValueError as e:
+            return str(e)
+        files = self.custom_model_files()
+        if path not in files:
+            self._save_custom_files(files + [path])
+        return None
+
+    def forget_model_file(self, path: str) -> None:
+        """Drop the user's file from the list. The file itself is never deleted."""
+        if self.is_active_model(path) or path == self.current_model():
+            self.tray.notify(f"{self.model_label(path)} is the active model — switch first.",
+                             "Mynah")
+            return
+        self._save_custom_files([f for f in self.custom_model_files() if f != path])
+
+    def _save_custom_files(self, files: list[str]) -> None:
+        self.cfg["model"]["custom_files"] = files
+        try:
+            update_config_values({"model": {"custom_files": files}}, self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save the model file list: {e}")
+
+    def _uses_transcribecpp(self, name: str) -> bool:
+        """Parakeet, or the user's own .gguf: both run on the transcribe.cpp pack."""
+        from .transcriber import engine_for_file
+
+        if name == PARAKEET_NAME:
+            return True
+        return self.is_custom_model(name) and engine_for_file(name) == "transcribecpp"
 
     def active_model_name(self) -> str:
         """The model **actually loaded** in the engine (from its model file), which can differ
         from the configured name when a `MYNAH_WHISPERCPP_MODEL` env pin overrides it. Falls
         back to the configured name when nothing is loaded yet."""
         t = self.transcriber
+        if self.is_custom_model(self.current_model()):
+            return self.current_model()
         if self._model_ready and t is not None and hasattr(t, "model_path"):
             try:
                 stem = t.model_path.stem  # e.g. "ggml-large-v3"
@@ -859,12 +921,13 @@ class MynahApp:
             # Always: whisper.cpp runs the language detector and the wake word, even when
             # the dictation model is Parakeet.
             self._ensure_engine(backend)
-            if name == PARAKEET_NAME:
+            if self._uses_transcribecpp(name):
                 from . import components
 
                 components.install_parakeet_pack(progress=self._progress_cb)
-            self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
-            models.download_model(name, progress=self._progress_cb)
+            if not self.is_custom_model(name):  # the user's own file needs no download
+                self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
+                models.download_model(name, progress=self._progress_cb)
             models.ensure_multilingual_weights(progress=self._progress_cb)
             self.cfg["model"]["name"] = name
             try:
@@ -924,9 +987,9 @@ class MynahApp:
         return pack_present()
 
     def language_pinnable(self) -> bool:
-        """False while Parakeet is the model: it cannot pin a language (the saved choice
-        stays and applies again on a Whisper model)."""
-        return self.current_model() != PARAKEET_NAME
+        """False while a transcribe.cpp model (Parakeet, or the user's .gguf) is active: it
+        cannot pin a language (the saved choice stays and applies again on a Whisper model)."""
+        return not self._uses_transcribecpp(self.current_model())
 
     def _reload_current(self) -> None:
         """(Re)load the configured model synchronously on this (already-busy) thread."""
