@@ -17,6 +17,7 @@ lock so it can't race an in-flight transcription, and live language / sound togg
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 from typing import Callable
@@ -32,6 +33,15 @@ from .transcriber import Transcriber
 IDLE = "idle"
 RECORDING = "recording"
 TRANSCRIBING = "transcribing"
+
+# A sentence end at the very end of the text, maybe followed by closing quotes or brackets.
+_SENTENCE_END = re.compile(r"[.!?…][\"'”’»)\]]*$")
+
+
+def with_trailing_space(text: str) -> str:
+    """Add one space after a final sentence end (``.`` ``!`` ``?`` ``…``, also before a closing
+    quote or bracket), so the next dictation does not glue to it."""
+    return text + " " if _SENTENCE_END.search(text) else text
 
 
 class Controller:
@@ -256,7 +266,7 @@ class Controller:
                 if text:
                     print(f'[{clip_s:.1f}s clip → {elapsed:.2f}s] "{text}"')
                     insert_text(
-                        text,
+                        with_trailing_space(text),
                         method=self.insert_method,
                         restore_clipboard=self.restore_clipboard,
                     )
