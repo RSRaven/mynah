@@ -1,8 +1,8 @@
 """Stage whisper.cpp engine packs **into the app bundle** (CI, before PyInstaller).
 
 Mynah ships the per-OS engine packs *inside* the app instead of downloading them on first run:
-Windows bundles **Vulkan + CPU**, macOS bundles **Metal**; only the optional NVIDIA **CUDA**
-pack is still fetched on demand. This script extracts each pack zip into
+Windows bundles **Vulkan + CPU**, macOS bundles **Metal**. This script extracts each pack
+zip into
 
     <out>/whispercpp-<backend>/            (whisper-server[.exe] at the root)
 

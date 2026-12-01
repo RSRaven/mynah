@@ -5,14 +5,13 @@ name: release
 # (a dry run) instead of publishing.
 #
 # As of 0.5.0 the per-OS engine packs ship **bundled inside the app** (Windows: Vulkan + CPU;
-# macOS: Metal), so a healthy install downloads no engine — only the optional NVIDIA CUDA
-# upgrade is fetched on demand. CI stages the packs into build/_engines/ before PyInstaller runs
+# macOS: Metal), so a healthy install downloads no whisper.cpp engine. CI stages the packs into build/_engines/ before PyInstaller runs
 # (scripts/stage_engines.py); mynah.spec bundles whatever it finds there.
 #
 #   build         (windows-latest, no GPU): the Vulkan pack (we build it; no upstream asset
 #                 exists) + the upstream CPU pack, both staged into the bundle, the PyInstaller
 #                 base, the portable zip, the Inno installer, and the manifest.json with the
-#                 vulkan/cpu/cuda packs.
+#                 vulkan/cpu packs.
 #   build-macos   (macos-15, Apple Silicon): the Metal pack (also Mynah-hosted; no upstream
 #                 Metal asset), staged into the .app bundle (ad-hoc signed, unsigned
 #                 distribution), and the SAME manifest with the Metal component merged in. Runs
@@ -93,7 +92,7 @@ jobs:
       # --- bundle the engine packs into the app (no engine download on first run) ----------
       # Fetch the upstream CPU pack and stage it + the Vulkan pack into build/_engines, which
       # mynah.spec adds to the bundle. The CPU pack is the no-driver floor (Vulkan needs the
-      # GPU driver's vulkan-1.dll); CUDA stays download-only.
+      # GPU driver's vulkan-1.dll).
       - name: Fetch upstream CPU pack
         shell: pwsh
         run: |
@@ -241,7 +240,7 @@ jobs:
             "Mynah ${{ steps.ver.outputs.version }}"
 
       # --- merge Metal into the manifest the Windows job produced -------------------------
-      - name: Download base manifest (vulkan + cpu + cuda)
+      - name: Download base manifest (vulkan + cpu)
         uses: actions/download-artifact@v8
         with:
           name: manifest-base

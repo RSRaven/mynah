@@ -226,8 +226,6 @@ def _print_probe() -> None:
     """Print the hardware probe + recommended backend/model."""
     from .hardware import probe_gpu, recommend_backend
 
-    from .hardware import cuda_is_optional
-
     gpu = probe_gpu()
     backend, model, reason = recommend_backend(gpu)
     print("Hardware probe:")
@@ -242,9 +240,6 @@ def _print_probe() -> None:
              else "vulkan=default GPU backend · cpu=fallback")
     print(f"  backend : {backend}   ({_hint})")
     print(f"  model   : {model}")
-    if cuda_is_optional(gpu):
-        print("  note    : NVIDIA detected — the CUDA pack is an optional setup upgrade "
-              "for max speed (~1.3 GB).")
     print(f"  -> {reason}")
 
 

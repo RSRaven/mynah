@@ -13,9 +13,8 @@ yet). Detection order, cheapest/most-reliable first:
 - else -> **CPU**.
 
 The probe returns a :class:`GpuInfo`; :func:`recommend_backend` maps it to a backend the
-config understands. **Vulkan is the default GPU backend for every vendor**;
-``cuda`` is an optional NVIDIA-only upgrade offered at setup (see
-:func:`cuda_is_optional`), and ``cpu`` is the floor. Onboarding shows the recommendation but
+config understands. **Vulkan is the GPU backend for every PC vendor**, **Metal** on Apple
+Silicon, and ``cpu`` is the floor. Onboarding shows the recommendation but
 always lets the user override (the "pick what you have" path). The macOS (Metal/MLX) branch
 is added in Phase 4.
 """
@@ -42,7 +41,6 @@ VENDOR_NAMES = {
 
 # Backends understood by the engine selector (see transcriber.build_transcriber).
 BACKEND_VULKAN = "vulkan"  # whisper.cpp Vulkan — DEFAULT GPU backend (NVIDIA/AMD/Intel)
-BACKEND_CUDA = "cuda"      # whisper.cpp CUDA — optional NVIDIA-only speed upgrade
 BACKEND_METAL = "metal"    # whisper.cpp Metal — DEFAULT GPU backend on Apple Silicon
 BACKEND_CPU = "cpu"
 
@@ -341,34 +339,23 @@ def recommend_model(vram_mb: int, has_gpu: bool) -> str:  # noqa: ARG001
     return PARAKEET_NAME
 
 
-def cuda_is_optional(info: GpuInfo) -> bool:
-    """True if the CUDA pack is worth *offering* as an optional upgrade — i.e. an NVIDIA
-    GPU. Vulkan is the default everywhere; CUDA is a setup-time opt-in
-    on NVIDIA for users who want the last few % of speed (and accept the ~1.3 GB download).
-    Never on Apple (Metal is the only GPU backend there)."""
-    return info.vendor == "nvidia"
-
-
 def recommend_backend(info: GpuInfo | None = None) -> tuple[str, str, str]:
     """Return ``(backend, model, reason)`` for the detected hardware.
 
     backend ∈ {``vulkan``, ``metal``, ``cpu``}. **Vulkan is the default GPU backend for every
     PC vendor** (NVIDIA, AMD, Intel); **Metal is the default on Apple Silicon** (unified
-    memory). One whisper.cpp build per backend, no cuBLAS/cuDNN download. No GPU -> CPU. On
-    NVIDIA the optional CUDA pack can still be installed at setup (see
-    :func:`cuda_is_optional`); the caller may also override the backend in config / onboarding.
+    memory). No GPU -> CPU. The caller may override the backend in config / Settings.
     """
     info = info or probe_gpu()
     model = recommend_model(info.vram_mb, info.has_gpu)
     if info.vendor == "apple":
         mem = f"{info.vram_mb} MB unified" if info.vram_mb else "memory unknown"
         return (BACKEND_METAL, model,
-                f"Apple Silicon ({info.name}, {mem}) -> whisper.cpp Metal")
+                f"Apple Silicon ({info.name}, {mem}) -> Metal")
     vram = f"{info.vram_mb} MB" if info.vram_mb else "VRAM unknown"
     if info.has_gpu:
-        extra = "  (CUDA pack optional for max speed)" if cuda_is_optional(info) else ""
         return (BACKEND_VULKAN, model,
-                f"{info.vendor.upper()} GPU ({info.name}, {vram}) -> whisper.cpp Vulkan{extra}")
+                f"{info.vendor.upper()} GPU ({info.name}, {vram}) -> Vulkan")
     return (BACKEND_CPU, model, "No supported GPU detected -> CPU")
 
 

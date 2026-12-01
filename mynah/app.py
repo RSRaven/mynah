@@ -652,23 +652,6 @@ class MynahApp:
                 self._recommended = ("vulkan", PARAKEET_NAME, f"probe failed: {e}")
         return self._recommended
 
-    def cuda_optional(self) -> bool:
-        from .hardware import cuda_is_optional, probe_gpu
-
-        try:
-            return cuda_is_optional(probe_gpu())
-        except Exception:
-            return False
-
-    def cuda_license(self) -> tuple[str, str] | None:
-        """The NVIDIA license note + link shown before a CUDA download (from the manifest)."""
-        from . import components
-
-        comp = components.component("whispercpp-cuda")
-        if not comp:
-            return None
-        return (comp.get("license_note", ""), comp.get("license_url", ""))
-
     # macOS permissions ---------------------------------------------------
 
     def permissions_supported(self) -> bool:
@@ -750,13 +733,6 @@ class MynahApp:
 
     def current_backend(self) -> str:
         return self.cfg.get("hardware", {}).get("backend", "auto")
-
-    def backend_installed(self, backend: str) -> bool:
-        """Whether the engine pack for ``backend`` is already downloaded (so the UI can skip
-        the install/license prompt)."""
-        from . import components
-
-        return components.is_installed(backend)
 
     def _target_backend(self, pref: str | None = None) -> str:
         """Concrete backend for installs: a pinned choice, else the probe's recommendation."""

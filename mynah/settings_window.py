@@ -3,7 +3,7 @@
 Why this exists: a native tray menu closes after every click, so changing several things in a
 row means re-opening it each time. This window stays open and is also the **onboarding +
 download UI**: a **Models panel** (per-model status/size, Download / Use /
-Remove with a shared progress bar), a **Backend** selector (Auto / Vulkan / NVIDIA CUDA / CPU),
+Remove with a shared progress bar), a **Backend** selector (Auto / Vulkan or Metal / CPU),
 a **run-at-login** toggle, plus the language / sound / multilingual / hotkey controls and the
 inline "press a shortcut…" capture prompt. On first run it opens in **setup mode** with a
 welcome banner and the recommended model.
@@ -213,13 +213,6 @@ class SettingsWindow:
         backend_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_backend())
         backend_cb.grid(row=r, column=1, columnspan=2, sticky="w", **pad)
         r += 1
-        if self.app.cuda_optional():
-            ttk.Label(frm, text="NVIDIA detected — CUDA is an optional speed upgrade "
-                                "(~700 MB, self-contained). Vulkan is the default and needs "
-                                "no extra download.",
-                      foreground="#777", wraplength=420, justify="left").grid(
-                row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 4))
-            r += 1
 
         # --- macOS permissions --------------------------------------------
         # Only on macOS, where three TCC grants gate the core loop and a stale grant after an
@@ -576,19 +569,6 @@ class SettingsWindow:
     def _on_backend(self) -> None:
         label = self._w["backend"].get()
         value = self._backend_to_value.get(label, "auto")
-        # Show the NVIDIA license + download prompt only the **first** time (pack not installed
-        # yet). Once installed, selecting CUDA just switches — no install/license dialog.
-        if value == "cuda" and not self.app.backend_installed("cuda"):
-            lic = self.app.cuda_license()
-            note = lic[0] if lic else "Installs NVIDIA cuBLAS under NVIDIA's CUDA Toolkit EULA."
-            url = lic[1] if lic else ""
-            if not self._messagebox.askokcancel(
-                    "Optional NVIDIA CUDA pack",
-                    f"{note}\n\n{url}\n\nDownload and use the CUDA backend?"):
-                # reverted: restore the previous selection
-                self._w["backend"].set(self._value_to_backend.get(
-                    self.app.current_backend(), label))
-                return
         self.app.select_backend(value)
 
     def _on_autostart(self) -> None:

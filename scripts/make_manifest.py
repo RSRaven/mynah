@@ -2,14 +2,13 @@
 
 Produces the pinned manifest the component manager reads: for each engine pack a URL + sha256
 + size. The **Vulkan** pack is our own build (hashed from the local zip CI just produced); the
-**CPU** and optional **CUDA** packs are upstream whisper.cpp release assets (their URLs + sizes
+**CPU** pack is an upstream whisper.cpp release asset (its URL + size
 resolved from the GitHub API, and — with ``--hash-upstream`` — downloaded and sha256-pinned).
 
 As of 0.5.0 the per-OS packs ship **bundled inside the app** (Windows: Vulkan + CPU; macOS:
-Metal), so on a healthy install **nothing here is downloaded** except the optional NVIDIA
-**CUDA** upgrade. The bundled packs are still listed (and published as release assets) with a
-``"bundled": true`` marker, so a *corrupted* in-app pack can self-heal by re-downloading into
-the runtime dir. Only ``whispercpp-cuda`` is a genuine fetch-on-demand.
+Metal), so on a healthy install **no whisper.cpp pack is downloaded**. The bundled packs are
+still listed (and published as release assets) with a ``"bundled": true`` marker, so a
+*corrupted* in-app pack can self-heal by re-downloading into the runtime dir.
 
 The output is written both into the build (``mynah/manifest.json``, so it ships inside the
 app) and uploaded as a release asset.
@@ -38,7 +37,6 @@ from pathlib import Path
 UPSTREAM_REPO = "ggml-org/whisper.cpp"
 # Asset-name predicates for the upstream Windows x64 packs.
 CPU_MATCH = lambda n: n == "whisper-bin-x64.zip"  # noqa: E731
-CUDA_MATCH = lambda n: n.startswith("whisper-cublas-") and n.endswith("-bin-x64.zip")  # noqa: E731
 
 
 def _sha256(path: Path) -> str:
@@ -109,17 +107,17 @@ def main(argv: list[str] | None = None) -> int:
                          "merged into the manifest when present)")
     ap.add_argument("--merge-into", type=Path, default=None,
                     help="an existing manifest.json to start from (keeps its components, e.g. "
-                         "the vulkan/cpu/cuda packs from the Windows job) and overlay onto. Used "
+                         "the vulkan/cpu packs from the Windows job) and overlay onto. Used "
                          "by the macOS job to add the Metal pack without re-fetching upstream.")
     ap.add_argument("--upstream-tag", default="v1.9.1")
     ap.add_argument("--out", type=Path, default=Path("mynah/manifest.json"))
     ap.add_argument("--hash-upstream", action="store_true",
-                    help="download upstream CPU/CUDA packs to pin their sha256 (slow)")
+                    help="download the upstream CPU pack to pin its sha256 (slow)")
     args = ap.parse_args(argv)
 
     base = args.release_base.rstrip("/")
 
-    # --merge-into: start from an existing manifest (e.g. the Windows job's vulkan+cpu+cuda)
+    # --merge-into: start from an existing manifest (e.g. the Windows job's vulkan+cpu)
     # and only overlay what this run produces. Skips the upstream API fetch entirely.
     if args.merge_into is not None:
         if not args.merge_into.is_file():
@@ -160,14 +158,13 @@ def main(argv: list[str] | None = None) -> int:
                     "Bundled in the macOS app; listed here only for self-heal re-download.",
         }
 
-    # Upstream CPU + optional CUDA packs (skipped in --merge-into mode — the base manifest
-    # already carries them from the Windows job).
+    # Upstream CPU pack (skipped in --merge-into mode — the base manifest already carries it
+    # from the Windows job).
     if args.merge_into is None:
         rel = _get_json(
             f"https://api.github.com/repos/{UPSTREAM_REPO}/releases/tags/{args.upstream_tag}")
         assets = rel.get("assets", [])
         cpu = _find_asset(assets, CPU_MATCH)
-        cuda = _find_asset(assets, CUDA_MATCH)
         if cpu is None:
             sys.exit(f"ERROR: no CPU asset matching whisper-bin-x64.zip in {args.upstream_tag}")
         components["whispercpp-cpu"] = {
@@ -177,20 +174,6 @@ def main(argv: list[str] | None = None) -> int:
                 "note": "Upstream CPU build — the no-GPU fallback (single-engine). Bundled in "
                         "the Windows app; listed here only for self-heal re-download.",
             })}
-        if cuda is not None:
-            components["whispercpp-cuda"] = {
-                "kind": "engine", "backend": "cuda", "optional": True,
-                **_upstream_entry(cuda, args.hash_upstream, {
-                    "license": "MIT + NVIDIA CUDA Toolkit EULA (bundled cuBLAS)",
-                    "license_note": ("Bundles NVIDIA cuBLAS under NVIDIA's CUDA Toolkit EULA, "
-                                     "fetched from the upstream whisper.cpp release (NVIDIA's "
-                                     "distribution channel); Mynah does not host NVIDIA "
-                                     "binaries."),
-                    "license_url": "https://docs.nvidia.com/cuda/eula/index.html",
-                    "note": "Optional NVIDIA speed upgrade; self-contained cuBLAS.",
-                })}
-        else:
-            print("! no CUDA asset found upstream — manifest will omit the optional CUDA pack")
 
     manifest = {
         "schema": 1,

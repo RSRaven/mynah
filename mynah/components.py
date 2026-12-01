@@ -8,10 +8,6 @@ hardware needs:
     asset, MIT, sha256-pinned.
   * **CPU** pack — the no-GPU fallback (single-engine), from the **upstream
     whisper.cpp release** (``whisper-bin-x64.zip``).
-  * **CUDA** pack (~700 MB, **optional**, NVIDIA opt-in) — the upstream
-    ``whisper-cublas-*-bin-x64.zip``, which **bundles its own cuBLAS** beside
-    ``whisper-server.exe`` (no PyPI ``nvidia-*`` wheels, no cuDNN — those left with
-    faster-whisper). Self-contained: the pack dir is the server's ``cwd``.
 
 Each pack is described in a pinned **manifest** (URL + version + sha256 + size). Install is
 ``fetch → verify sha256 → extract → atomic rename`` into ``engines/whispercpp-<backend>``
@@ -139,14 +135,14 @@ def _server_present(bdir: Path) -> bool:
 
 def is_bundled(backend: str) -> bool:
     """Does this backend ship **inside the app** (no download needed)? Windows ships
-    Vulkan + CPU, macOS ships Metal; the optional CUDA pack is never bundled."""
+    Vulkan + CPU, macOS ships Metal."""
     return bundled_engine_dir(backend) is not None
 
 
 def is_installed(backend: str) -> bool:
     """Is a usable engine pack present for ``backend`` — bundled in the app **or** downloaded?
     A bundled pack counts as installed, so first-run setup and the model download skip the
-    engine fetch entirely (only the optional CUDA upgrade is ever pulled on demand)."""
+    engine fetch entirely."""
     return _server_present(active_engine_dir(backend))
 
 

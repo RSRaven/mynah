@@ -35,7 +35,7 @@ DEFAULTS: dict = {
         "engine": "auto",          # auto | whispercpp (single engine; legacy faster-whisper/cuda/cpu accepted)
         "name": "parakeet-tdt-0.6b-v3",  # default (fast, GPU or CPU); large-v3 | large-v3-turbo | medium | small | ...
         "compute_type": "int8_float16",  # legacy faster-whisper knob — ignored by whisper.cpp
-        "device": "auto",          # auto | cuda | cpu (also picks GPU vs CPU for the LID gate)
+        "device": "auto",          # auto | cpu (also picks GPU vs CPU for the LID gate)
         "vad": True,               # legacy faster-whisper knob — ignored by whisper.cpp
         "beam_size": 5,            # legacy faster-whisper knob — whisper.cpp server uses greedy
     },
@@ -94,12 +94,11 @@ DEFAULT_CONFIG_TEMPLATE = """\
 [model]
 engine = "auto"                 # auto | whispercpp — single engine; legacy faster-whisper/cuda/cpu accepted
 name = "parakeet-tdt-0.6b-v3"   # parakeet-tdt-0.6b-v3 (default) | large-v3 | large-v3-turbo | medium | small | ...
-device = "auto"                 # auto | cuda | cpu (also selects GPU vs CPU for the multilingual LID gate)
-# whisper.cpp is the only ASR engine. The GPU backend is set by *which build* you run — the
-# default is **Vulkan** for every GPU (NVIDIA/AMD/Intel; no cuBLAS/cuDNN download). CUDA is an
-# optional NVIDIA-only speed upgrade (a different whisper-server build); a CPU build covers
+device = "auto"                 # auto | cpu (also selects GPU vs CPU for the multilingual LID gate)
+# Parakeet runs on transcribe.cpp; the Whisper models run on whisper.cpp. The GPU backend is
+# **Vulkan** for every PC GPU (NVIDIA/AMD/Intel) and **Metal** on a Mac; a CPU build covers
 # machines with no usable GPU. First run downloads the right pack + model for you.
-# Engine packs live in:   %LOCALAPPDATA%/mynah/engines/whispercpp-{vulkan,cuda,cpu}
+# Engine packs live in:   %LOCALAPPDATA%/mynah/engines/
 # Models live in the shared Hugging Face cache (~/.cache/huggingface/hub), reused across apps.
 # To use your own build/model instead, set MYNAH_WHISPERCPP_DIR / MYNAH_WHISPERCPP_MODEL,
 # or the pins below:

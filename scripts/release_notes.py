@@ -31,8 +31,7 @@ cursor — fully on-device.
 | **macOS** (zip) | `Mynah-{v}-macos-arm64.zip` | Same app as the DMG; unzips in place (move it to Applications yourself). |
 
 The GPU engine ships **inside** the app (Vulkan + CPU on Windows, Metal on macOS), so first run
-downloads only the speech model. The optional NVIDIA **CUDA** pack is the one engine fetched on
-demand.
+downloads only the speech model (and, for Parakeet, its small transcribe.cpp engine).
 
 > **macOS is unsigned** (notarization deferred): the DMG/zip aren't from an identified developer,
 > so Gatekeeper blocks the first launch. **Right-click Mynah → Open**, then confirm once — or run
