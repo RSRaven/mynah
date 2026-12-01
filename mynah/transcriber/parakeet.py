@@ -151,6 +151,14 @@ class ParakeetTranscriber(Transcriber):
     twice the clip length for a clip. The worker exits by itself when the app dies."""
 
     LOAD_TIMEOUT_S = 120.0
+    # On the GPU, each new clip-length group compiles its own shaders on first use: up to
+    # ~6 s per group, ~20 s in all, when the driver's shader cache is cold (Vulkan, RTX 2080).
+    # One noise clip per group covers 1-50 s dictations.
+    GPU_WARM_UP_S = (2.0, 2.5, 3.0, 6.0, 12.0, 25.0)
+
+    @property
+    def warm_up_seconds(self) -> tuple[float, ...]:
+        return self.GPU_WARM_UP_S if self.backend == "gpu" else (1.0,)
 
     def __init__(self, gguf_path, binary_dir, backend: str = "gpu") -> None:
         self.gguf_path = Path(gguf_path)

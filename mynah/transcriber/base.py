@@ -16,6 +16,10 @@ import numpy as np
 class Transcriber(ABC):
     """A speech-to-text engine that stays resident between dictations."""
 
+    # Lengths (s) of the dummy clips the app runs after a load, so the first real dictation
+    # does not pay the GPU's first-use cost. Text from these clips is thrown away.
+    warm_up_seconds: tuple[float, ...] = (1.0,)
+
     @abstractmethod
     def load(self) -> None:
         """Load the model into memory/VRAM. Called once at startup."""
