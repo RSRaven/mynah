@@ -6,11 +6,12 @@ Build:
   macOS:    pyinstaller --noconfirm mynah.spec   ->   dist/Mynah.app  (menu-bar agent)
 
 The build bundles the per-OS **engine packs** so a healthy install needs no engine download:
-Windows ships **Vulkan + CPU**, macOS ships **Metal**. CI stages them into ``build/_engines/
-whispercpp-<backend>/`` (see ``scripts/stage_engines.py``) and they're added to ``datas`` below
-as ``_engines/…`` — at runtime :func:`mynah.transcriber.bundled_engine_dir` finds them under
-``sys._MEIPASS/_engines``. The **model** is still fetched on first run (shared Hugging Face
-cache), and the Parakeet (transcribe.cpp) pack is downloaded on demand.
+Windows ships **Vulkan + CPU**, macOS ships **Metal**, and both ship the Parakeet
+(transcribe.cpp) pack. CI stages them into ``build/_engines/whispercpp-<backend>/`` and
+``build/_engines/transcribecpp-<pack>/`` (see ``scripts/stage_engines.py``) and they're added
+to ``datas`` below as ``_engines/…`` — at runtime :func:`mynah.transcriber.bundled_engine_dir`
+and :func:`mynah.transcriber.parakeet.parakeet_dir` find them under ``sys._MEIPASS/_engines``.
+The **model** is still fetched on first run (shared Hugging Face cache).
 
 If ``build/_engines`` is absent (a plain local ``pyinstaller mynah.spec`` with no staging) the
 build still works — it just falls back to the download-on-first-run behaviour. faster-whisper /

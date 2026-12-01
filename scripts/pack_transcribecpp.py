@@ -8,8 +8,9 @@ the root, with the ggml backends, ``contract.json`` and the ``licenses/`` folder
     windows  transcribe-native-0.5.2-windows-x86_64-cpu-vulkan.tar.gz -> transcribecpp-vulkan-x64.zip
     macos    transcribe-native-0.5.2-macos-arm64-metal.tar.gz         -> transcribecpp-metal-arm64.zip
 
-The app downloads the pack on demand (first Parakeet download or use) into
-``engines/transcribecpp-<pack>``; it is not bundled. Standalone — no third-party deps.
+CI bundles the pack in the app (``scripts/stage_engines.py``) and also publishes it as a release
+asset; the app downloads it into ``engines/transcribecpp-<pack>`` only when the bundled copy is
+missing. Standalone — no third-party deps.
 
 Usage (CI):
     python scripts/pack_transcribecpp.py --target windows --out dist/transcribecpp-vulkan-x64.zip
