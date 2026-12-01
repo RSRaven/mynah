@@ -16,7 +16,11 @@ name: release
 #                 Metal asset), staged into the .app bundle (ad-hoc signed, unsigned
 #                 distribution), and the SAME manifest with the Metal component merged in. Runs
 #                 after `build` and reuses its manifest so the published manifest carries every
-#                 backend.
+#                 backend. The merge runs BEFORE PyInstaller, so the .app ships that manifest.
+#
+# Parakeet's runtime (transcribe.cpp 0.5.2, MIT) is NOT bundled: each job repacks the pinned
+# upstream .tar.gz as a release zip (scripts/pack_transcribecpp.py) and lists it in the
+# manifest; the app downloads it on demand (first Parakeet download or use).
 
 on:
   push:
@@ -70,6 +74,13 @@ jobs:
             --bin scripts/_artifacts/wcpp-src/build-vulkan/bin \
             --out dist/whispercpp-vulkan-x64.zip
 
+      # --- transcribe.cpp pack for Parakeet (Vulkan + CPU; upstream, repacked) ------------
+      - name: Repack transcribe.cpp pack (Parakeet)
+        shell: bash
+        run: |
+          python scripts/pack_transcribecpp.py --target windows \
+            --out dist/transcribecpp-vulkan-x64.zip
+
       # --- Python app -------------------------------------------------------------------
       - name: Install Python build deps
         run: |
@@ -85,6 +96,7 @@ jobs:
             --version "${{ steps.ver.outputs.version }}" \
             --release-base "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}" \
             --vulkan-zip dist/whispercpp-vulkan-x64.zip \
+            --transcribecpp-vulkan-zip dist/transcribecpp-vulkan-x64.zip \
             --upstream-tag v1.9.1 \
             --out mynah/manifest.json \
             --hash-upstream
@@ -148,6 +160,7 @@ jobs:
             dist/Mynah-Setup-${{ steps.ver.outputs.version }}.exe
             dist/Mynah-${{ steps.ver.outputs.version }}-portable.zip
             dist/whispercpp-vulkan-x64.zip
+            dist/transcribecpp-vulkan-x64.zip
 
       - name: Upload build artifacts (dry run)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -158,6 +171,7 @@ jobs:
             dist/Mynah-Setup-*.exe
             dist/Mynah-*-portable.zip
             dist/whispercpp-vulkan-x64.zip
+            dist/transcribecpp-vulkan-x64.zip
             dist/manifest.json
 
   # ============================================================================
@@ -202,6 +216,32 @@ jobs:
             --bin scripts/_artifacts/wcpp-src/build-metal/bin \
             --out dist/whispercpp-metal-arm64.zip
 
+      # --- transcribe.cpp pack for Parakeet (Metal + CPU; upstream, repacked) -------------
+      - name: Repack transcribe.cpp pack (Parakeet)
+        run: |
+          python scripts/pack_transcribecpp.py --target macos \
+            --out dist/transcribecpp-metal-arm64.zip
+
+      # --- merge Metal + transcribe.cpp into the manifest the Windows job produced --------
+      # Done before PyInstaller and copied into mynah/, so the .app ships the full manifest
+      # (Parakeet's pack is a real download on macOS, not only a self-heal).
+      - name: Download base manifest (vulkan + cpu)
+        uses: actions/download-artifact@v8
+        with:
+          name: manifest-base
+          path: base
+
+      - name: Merge Metal + transcribe.cpp into manifest.json
+        run: |
+          python scripts/make_manifest.py \
+            --version "${{ steps.ver.outputs.version }}" \
+            --release-base "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}" \
+            --merge-into base/manifest.json \
+            --metal-zip dist/whispercpp-metal-arm64.zip \
+            --transcribecpp-metal-zip dist/transcribecpp-metal-arm64.zip \
+            --out dist/manifest.json
+          cp dist/manifest.json mynah/manifest.json
+
       # --- Python app + .app bundle ------------------------------------------------------
       - name: Install Python build deps
         run: |
@@ -239,22 +279,6 @@ jobs:
             "dist/Mynah-${{ steps.ver.outputs.version }}-macos-arm64.dmg" \
             "Mynah ${{ steps.ver.outputs.version }}"
 
-      # --- merge Metal into the manifest the Windows job produced -------------------------
-      - name: Download base manifest (vulkan + cpu)
-        uses: actions/download-artifact@v8
-        with:
-          name: manifest-base
-          path: base
-
-      - name: Merge Metal into manifest.json
-        run: |
-          python scripts/make_manifest.py \
-            --version "${{ steps.ver.outputs.version }}" \
-            --release-base "https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}" \
-            --merge-into base/manifest.json \
-            --metal-zip dist/whispercpp-metal-arm64.zip \
-            --out dist/manifest.json
-
       # --- publish ----------------------------------------------------------------------
       # macOS runs last (needs: build), so it sets the release body — a guide to every asset.
       - name: Generate release notes
@@ -270,6 +294,7 @@ jobs:
             dist/Mynah-${{ steps.ver.outputs.version }}-macos-arm64.dmg
             dist/Mynah-${{ steps.ver.outputs.version }}-macos-arm64.zip
             dist/whispercpp-metal-arm64.zip
+            dist/transcribecpp-metal-arm64.zip
             dist/manifest.json
 
       - name: Upload macOS build artifacts (dry run)
@@ -281,4 +306,5 @@ jobs:
             dist/Mynah-*-macos-arm64.dmg
             dist/Mynah-*-macos-arm64.zip
             dist/whispercpp-metal-arm64.zip
+            dist/transcribecpp-metal-arm64.zip
             dist/manifest.json

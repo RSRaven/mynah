@@ -10,6 +10,10 @@ Metal), so on a healthy install **no whisper.cpp pack is downloaded**. The bundl
 still listed (and published as release assets) with a ``"bundled": true`` marker, so a
 *corrupted* in-app pack can self-heal by re-downloading into the runtime dir.
 
+The **transcribe.cpp** packs (Parakeet's runtime, repacked from upstream by
+``scripts/pack_transcribecpp.py``) are NOT bundled: the app downloads one on demand, the first
+time Parakeet (or a user's ``.gguf``) is downloaded or used.
+
 The output is written both into the build (``mynah/manifest.json``, so it ships inside the
 app) and uploaded as a release asset.
 
@@ -18,6 +22,7 @@ Usage (CI):
         --version 0.1.0 \
         --release-base https://github.com/RSRaven/mynah/releases/download/v0.1.0 \
         --vulkan-zip dist/whispercpp-vulkan-x64.zip \
+        --transcribecpp-vulkan-zip dist/transcribecpp-vulkan-x64.zip \
         --upstream-tag v1.9.1 \
         --out mynah/manifest.json \
         --hash-upstream
@@ -105,6 +110,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--metal-zip", type=Path, default=None,
                     help="path to the freshly-built whispercpp-metal-arm64.zip (macOS CI; "
                          "merged into the manifest when present)")
+    ap.add_argument("--transcribecpp-vulkan-zip", type=Path, default=None,
+                    help="path to transcribecpp-vulkan-x64.zip (Windows; Parakeet's runtime)")
+    ap.add_argument("--transcribecpp-metal-zip", type=Path, default=None,
+                    help="path to transcribecpp-metal-arm64.zip (macOS; Parakeet's runtime)")
     ap.add_argument("--merge-into", type=Path, default=None,
                     help="an existing manifest.json to start from (keeps its components, e.g. "
                          "the vulkan/cpu packs from the Windows job) and overlay onto. Used "
@@ -124,8 +133,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.exit(f"ERROR: --merge-into manifest not found: {args.merge_into}")
         prior = json.loads(args.merge_into.read_text(encoding="utf-8"))
         components: dict = dict(prior.get("components", {}))
-        if args.metal_zip is None:
-            sys.exit("ERROR: --merge-into is for adding a pack — pass --metal-zip")
+        if args.metal_zip is None and args.transcribecpp_metal_zip is None:
+            sys.exit("ERROR: --merge-into is for adding a pack — pass --metal-zip and/or "
+                     "--transcribecpp-metal-zip")
     else:
         components = {}
         if args.vulkan_zip is None:
@@ -156,6 +166,25 @@ def main(argv: list[str] | None = None) -> int:
             "license": "MIT", "source": "mynah-release",
             "note": "Mynah-built Metal whisper.cpp runtime for Apple Silicon (arm64). "
                     "Bundled in the macOS app; listed here only for self-heal re-download.",
+        }
+
+    # transcribe.cpp packs (Parakeet's runtime): repacked upstream zips we host. Downloaded on
+    # demand, never bundled. Component names match transcriber.parakeet.PACK_NAME.
+    for zip_path, backend, asset in (
+            (args.transcribecpp_vulkan_zip, "vulkan", "transcribecpp-vulkan-x64.zip"),
+            (args.transcribecpp_metal_zip, "metal", "transcribecpp-metal-arm64.zip")):
+        if zip_path is None:
+            continue
+        if not zip_path.is_file():
+            sys.exit(f"ERROR: transcribe.cpp zip not found: {zip_path}")
+        components[f"transcribecpp-{backend}"] = {
+            "kind": "engine", "backend": backend, "bundled": False,
+            "url": f"{base}/{asset}",
+            "sha256": _sha256(zip_path),
+            "size": zip_path.stat().st_size,
+            "license": "MIT", "source": "mynah-release (upstream transcribe.cpp 0.5.2)",
+            "note": f"transcribe.cpp runtime for Parakeet ({backend} + CPU). Downloaded on "
+                    "demand, the first time Parakeet is downloaded or used.",
         }
 
     # Upstream CPU pack (skipped in --merge-into mode — the base manifest already carries it

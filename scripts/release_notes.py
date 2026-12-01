@@ -44,6 +44,9 @@ downloads only the speech model (and, for Parakeet, its small transcribe.cpp eng
 - **`whispercpp-vulkan-x64.zip`** / **`whispercpp-metal-arm64.zip`** — the prebuilt whisper.cpp
   engine packs. You **don't** need to download these: they're already bundled in the app. They're
   published so a corrupted in-app engine can self-heal, and for anyone building from source.
+- **`transcribecpp-vulkan-x64.zip`** / **`transcribecpp-metal-arm64.zip`** — the engine for the
+  Parakeet model (transcribe.cpp, MIT). You **don't** need to download these: the app fetches the
+  right one the first time you use Parakeet.
 - **`manifest.json`** — the pinned component manifest (engine pack URLs + checksums) the app
   reads to know what to download/verify. Internal; not something you install.
 
