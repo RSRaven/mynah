@@ -1,17 +1,19 @@
-"""EXPERIMENTAL: NVIDIA Parakeet TDT 0.6B v3 via transcribe.cpp (MIT), resident on the GPU.
+"""NVIDIA Parakeet TDT 0.6B v3 via transcribe.cpp (MIT), kept resident like whisper-server.
 
-Not released, not in the catalog. It exists only when ``MYNAH_PARAKEET_DIR`` points at a
-transcribe.cpp native build (the folder holding ``transcribe.dll`` and its ``ggml-*.dll``);
-the GGUF comes from ``MYNAH_PARAKEET_MODEL`` or the shared HF cache. Without the env var
-nothing changes for anyone.
+The transcribe.cpp native pack (``transcribe.dll`` / ``libtranscribe.dylib`` and its ggml
+libraries) installs on demand into ``runtime_data_dir()/engines/transcribecpp-<pack>``
+(:mod:`mynah.components`); ``MYNAH_PARAKEET_DIR`` points at another build (dev override).
+The GGUF comes from ``MYNAH_PARAKEET_MODEL`` or the shared HF cache. The Windows pack holds
+Vulkan + CPU, the macOS pack Metal + CPU; the ``[hardware] backend`` picks GPU or CPU.
 
 Why a child process and not ctypes in the app process: transcribe.cpp ships its own
 ``ggml.dll`` / ``ggml-base.dll`` / ``ggml-vulkan.dll`` — the same file names as the whisper.cpp
 build that the LID, the VAD and the wake-word spotter load in-process. Windows reuses a DLL
 that is already loaded under the same name, so ``transcribe.dll`` binds to whisper's ggml and
 fails to load (WinError 127, "procedure could not be found"). So the ctypes binding runs in one
-resident worker (``python -m mynah.transcriber.parakeet``): the model loads once and stays in
-VRAM, like ``whisper-server``; each clip goes over a pipe.
+resident worker: the model loads once and stays in memory, like ``whisper-server``; each clip
+goes over a pipe. From source the worker is ``python -m mynah.transcriber.parakeet``; the frozen
+app runs its own executable as ``Mynah --parakeet-worker`` (see :func:`mynah.cli.main`).
 
 Parakeet writes punctuation and capitals itself. It cannot be pinned to a language: a pinned
 language is ignored (logged once).
@@ -34,21 +36,48 @@ import numpy as np
 from .base import Transcriber
 
 PARAKEET_NAME = "parakeet-tdt-0.6b-v3"
-PARAKEET_LABEL = f"{PARAKEET_NAME} (experimental)"
 HF_REPO = "handy-computer/parakeet-tdt-0.6b-v3-gguf"
 GGUF_FILENAME = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
 SR = 16000
 
 # transcribe.h constants (v0.5.2).
-_BACKEND_VULKAN = 3
+_BACKEND_CPU, _BACKEND_METAL, _BACKEND_VULKAN = 1, 2, 3
 _ABI_MODEL_LOAD_PARAMS, _ABI_SESSION_PARAMS, _ABI_RUN_PARAMS = 0, 1, 2
 _LOG_LEVEL_WARN, _LOG_LEVEL_ERROR = 2, 3
 
 
-def parakeet_dir() -> Path | None:
-    """The transcribe.cpp bin folder, or None when the experiment is off."""
+# The one native pack per platform: Windows x64 = Vulkan + CPU, macOS arm64 = Metal + CPU.
+PACK = "metal" if sys.platform == "darwin" else "vulkan"
+PACK_NAME = f"transcribecpp-{PACK}"
+
+
+def lib_filename() -> str:
+    if sys.platform == "win32":
+        return "transcribe.dll"
+    return "libtranscribe.dylib" if sys.platform == "darwin" else "libtranscribe.so"
+
+
+def parakeet_dir() -> Path:
+    """The transcribe.cpp pack folder: ``MYNAH_PARAKEET_DIR`` (dev override), else the
+    on-demand install dir under ``runtime_data_dir()``."""
     d = os.environ.get("MYNAH_PARAKEET_DIR")
-    return Path(d) if d else None
+    if d:
+        return Path(d)
+    from ..platform_layer import runtime_data_dir
+
+    return runtime_data_dir() / "engines" / PACK_NAME
+
+
+def pack_present(bdir: Path | None = None) -> bool:
+    try:
+        return ((bdir or parakeet_dir()) / lib_filename()).is_file()
+    except OSError:
+        return False
+
+
+def device_for_backend(backend: str) -> str:
+    """Mynah backend (vulkan | metal | cpu) -> the worker's device: ``cpu`` or ``gpu``."""
+    return "cpu" if str(backend).lower() == "cpu" else "gpu"
 
 
 def parakeet_model_path() -> Path | None:
@@ -58,20 +87,20 @@ def parakeet_model_path() -> Path | None:
     return models.resolve_file(HF_REPO, GGUF_FILENAME, env_var="MYNAH_PARAKEET_MODEL")
 
 
-def build_parakeet() -> "ParakeetTranscriber":
+def build_parakeet(model: Path | None = None, backend: str = "vulkan") -> "ParakeetTranscriber":
+    """The Parakeet engine for ``model`` (a GGUF; default: the catalog Parakeet) on
+    ``backend``. Raises FileNotFoundError when the pack or the model is missing."""
     bdir = parakeet_dir()
-    if bdir is None:
+    if not pack_present(bdir):
         raise FileNotFoundError(
-            f"{PARAKEET_NAME} is experimental: set MYNAH_PARAKEET_DIR to a transcribe.cpp "
-            "native build folder (with transcribe.dll).")
-    if not (bdir / "transcribe.dll").is_file():
-        raise FileNotFoundError(f"transcribe.dll not found in {bdir} (MYNAH_PARAKEET_DIR)")
-    model = parakeet_model_path()
+            f"transcribe.cpp engine not found: need {lib_filename()} in {bdir}. Download "
+            f"{PARAKEET_NAME} in Settings, Models (it installs the engine too).")
     if model is None:
-        raise FileNotFoundError(
-            f"{GGUF_FILENAME} not found: download it from huggingface.co/{HF_REPO} into the "
-            "HF cache, or set MYNAH_PARAKEET_MODEL to the GGUF path.")
-    return ParakeetTranscriber(model, bdir)
+        model = parakeet_model_path()
+        if model is None:
+            raise FileNotFoundError(
+                f"{GGUF_FILENAME} not found: download {PARAKEET_NAME} in Settings, Models.")
+    return ParakeetTranscriber(model, bdir, backend=device_for_backend(backend))
 
 
 # --- the app side: a resident worker process ----------------------------------------------
@@ -98,6 +127,16 @@ class _WorkerDied(RuntimeError):
     pass
 
 
+def _child_stderr():
+    """The worker's stderr. A windowed (frozen) app has no console: hand the worker the app's
+    log file when it has one, else DEVNULL, so the worker's fd 2 is always valid."""
+    try:
+        sys.stderr.fileno()
+        return sys.stderr
+    except (AttributeError, OSError, ValueError):
+        return subprocess.DEVNULL
+
+
 class ParakeetTranscriber(Transcriber):
     """Parakeet kept resident in a child process (see the module docstring for why).
 
@@ -107,17 +146,20 @@ class ParakeetTranscriber(Transcriber):
 
     LOAD_TIMEOUT_S = 120.0
 
-    def __init__(self, gguf_path, binary_dir) -> None:
+    def __init__(self, gguf_path, binary_dir, backend: str = "gpu") -> None:
         self.gguf_path = Path(gguf_path)
         self.binary_dir = Path(binary_dir)
+        self.backend = backend  # "gpu" (Vulkan / Metal) or "cpu"
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._device = "?"
         self._warned_pin = False
 
     def _worker_cmd(self) -> list[str]:
-        return [sys.executable, "-m", "mynah.transcriber.parakeet",
-                str(self.binary_dir), str(self.gguf_path), str(os.getpid())]
+        args = [str(self.binary_dir), str(self.gguf_path), str(os.getpid()), self.backend]
+        if getattr(sys, "frozen", False):  # the app's own executable, in worker mode
+            return [sys.executable, "--parakeet-worker", *args]
+        return [sys.executable, "-m", "mynah.transcriber.parakeet", *args]
 
     @staticmethod
     def _clip_timeout(n_samples: int) -> float:
@@ -129,7 +171,8 @@ class ParakeetTranscriber(Transcriber):
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             p for p in (root, os.environ.get("PYTHONPATH")) if p))
         self._proc = subprocess.Popen(
-            self._worker_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+            self._worker_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=_child_stderr(), env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             ready = self._exchange(None, self.LOAD_TIMEOUT_S)
@@ -204,8 +247,7 @@ class ParakeetTranscriber(Transcriber):
     @property
     def description(self) -> str:
         state = "running" if self._proc and self._proc.poll() is None else "stopped"
-        return (f"transcribe.cpp {self._device} worker [{self.gguf_path.name}] "
-                f"(experimental, {state})")
+        return f"transcribe.cpp {self._device} worker [{self.gguf_path.name}] ({state})"
 
 
 # --- the worker side: ctypes binding to transcribe.dll ------------------------------------
@@ -241,9 +283,10 @@ def _quiet_log(level, text, _user):  # keep warnings/errors, drop the per-run ch
 class _ParakeetLib:
     """``transcribe.dll`` with the few prototypes the worker needs, one model + one session."""
 
-    def __init__(self, binary_dir: Path, gguf: Path) -> None:
-        os.add_dll_directory(str(binary_dir))
-        L = self.lib = ctypes.CDLL(str(binary_dir / "transcribe.dll"))
+    def __init__(self, binary_dir: Path, gguf: Path, device: str = "gpu") -> None:
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(str(binary_dir))
+        L = self.lib = ctypes.CDLL(str(binary_dir / lib_filename()))
         vp, P = ctypes.c_void_p, ctypes.POINTER
         for name, res, args in (
             ("transcribe_version", ctypes.c_char_p, []),
@@ -279,7 +322,11 @@ class _ParakeetLib:
 
         mp = _ModelLoadParams()
         L.transcribe_model_load_params_init(ctypes.byref(mp))
-        mp.backend = _BACKEND_VULKAN  # the user's rule: GPU only, never a silent CPU fallback
+        # GPU when asked for (never a silent CPU fallback); CPU when the backend is CPU.
+        gpu = _BACKEND_METAL if sys.platform == "darwin" else _BACKEND_VULKAN
+        mp.backend = _BACKEND_CPU if device == "cpu" else gpu
+        self.device = ("CPU" if device == "cpu"
+                       else "Metal" if gpu == _BACKEND_METAL else "Vulkan")
         self.model = ctypes.c_void_p()
         self._check(L.transcribe_model_load_file(str(gguf).encode("utf-8"), ctypes.byref(mp),
                                                  ctypes.byref(self.model)), "load model")
@@ -322,16 +369,22 @@ def _exit_with_parent(ppid: int) -> None:
     os._exit(1)
 
 
-def _serve(binary_dir: str, gguf: str, ppid: int | None = None) -> int:
+def _serve(binary_dir: str, gguf: str, ppid: int | None = None, device: str = "gpu") -> int:
     if ppid:
         threading.Thread(target=_exit_with_parent, args=(ppid,), daemon=True).start()
-    # The pipe protocol owns fd 1: move everything else (Python and native prints) to stderr.
+    # The pipe protocol owns fd 0 and fd 1. Work on the raw fds (a windowed frozen app may
+    # have no sys.stdin / sys.stdout objects) and move every other print to stderr.
     out = os.fdopen(os.dup(1), "wb")
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    inp = sys.stdin.buffer
+    inp = os.fdopen(os.dup(0), "rb")
     try:
-        lib = _ParakeetLib(Path(binary_dir), Path(gguf))
+        os.dup2(2, 1)
+    except OSError:  # no usable stderr: drop the prints
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
+    sys.stdout = sys.stderr
+    try:
+        lib = _ParakeetLib(Path(binary_dir), Path(gguf), device)
         try:
             lib.run(np.zeros(SR, dtype=np.float32))  # first run compiles the Vulkan shaders
         except RuntimeError:
@@ -339,7 +392,7 @@ def _serve(binary_dir: str, gguf: str, ppid: int | None = None) -> int:
     except Exception as e:
         _write_msg(out, {"error": str(e)})
         return 1
-    _write_msg(out, {"device": f"{lib.version} Vulkan"})
+    _write_msg(out, {"device": f"{lib.version} {lib.device}"})
     try:
         while True:
             head = inp.read(4)
@@ -356,4 +409,5 @@ def _serve(binary_dir: str, gguf: str, ppid: int | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(_serve(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else None))
+    sys.exit(_serve(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else None,
+                    sys.argv[4] if len(sys.argv) > 4 else "gpu"))

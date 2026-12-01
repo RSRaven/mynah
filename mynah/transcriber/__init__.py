@@ -245,8 +245,8 @@ def build_transcriber(model_cfg: dict) -> Transcriber:
     """
     from .parakeet import PARAKEET_NAME, build_parakeet
 
-    if model_cfg.get("name") == PARAKEET_NAME:  # experimental, needs MYNAH_PARAKEET_DIR
-        return build_parakeet()
+    if model_cfg.get("name") == PARAKEET_NAME:  # transcribe.cpp, in its own worker child
+        return build_parakeet(backend=resolve_backend(model_cfg.get("backend")))
 
     engine = str(model_cfg.get("engine", "auto")).lower()
     if engine in _LEGACY_ALIASES:

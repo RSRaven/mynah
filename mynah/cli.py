@@ -248,7 +248,22 @@ def _print_probe() -> None:
     print(f"  -> {reason}")
 
 
+def _parakeet_worker(argv: list[str]) -> int:
+    """``Mynah --parakeet-worker <pack dir> <gguf> <app pid> <cpu|gpu>``: the frozen app's
+    Parakeet worker child (from source it is ``python -m mynah.transcriber.parakeet``). Runs
+    before anything else: no log redirect, no tray, the pipe owns stdin/stdout."""
+    from .transcriber import parakeet
+
+    bdir, gguf = argv[0], argv[1]
+    ppid = int(argv[2]) if len(argv) > 2 else None
+    device = argv[3] if len(argv) > 3 else "gpu"
+    return parakeet._serve(bdir, gguf, ppid, device)
+
+
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["--parakeet-worker"]:
+        return _parakeet_worker(args_in[1:])
     _set_dpi_awareness()
     _set_app_user_model_id()
     _redirect_logs_if_windowed()
