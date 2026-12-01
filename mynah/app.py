@@ -561,7 +561,7 @@ class MynahApp:
         """Build + load `name`, swap it in, persist the choice. Holds `self._switching` (the
         caller acquires it). Used for both the first lazy load and later model switches."""
         from .tray import ERROR, IDLE, LOADING
-        from .transcriber import build_transcriber
+        from .transcriber import build_transcriber, load_transcriber
 
         self._loading = True
         self._loading_name = name
@@ -588,7 +588,7 @@ class MynahApp:
                 self.transcriber = None
                 self._loaded_name = None
                 self._model_ready = False
-            new.load()
+            new = load_transcriber(new, model_cfg)  # Auto: a failed GPU load retries on CPU
             self.controller.swap_transcriber(new)
             self.transcriber = new
             self._loaded_name = name
@@ -641,13 +641,12 @@ class MynahApp:
     def _restore_model(self, name: str) -> None:
         """Load ``name`` again after a failed switch, and name it in the config again (the
         macOS Settings window saves its pick before the menu-bar app loads it)."""
-        from .transcriber import build_transcriber
+        from .transcriber import build_transcriber, load_transcriber
 
         try:
             model_cfg = copy.deepcopy(self.cfg["model"])
             model_cfg["name"] = name
-            old = build_transcriber(model_cfg)
-            old.load()
+            old = load_transcriber(build_transcriber(model_cfg), model_cfg)
             self.controller.swap_transcriber(old)
             self.transcriber = old
             self._loaded_name = name

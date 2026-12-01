@@ -387,7 +387,7 @@ def run_headless(cfg: dict, args: argparse.Namespace) -> int:
     """
     # Heavy imports happen here, after the early-exit branches in main().
     from .controller import Controller
-    from .transcriber import build_transcriber, set_backend
+    from .transcriber import build_transcriber, load_transcriber, set_backend
 
     # On macOS the core loop silently no-ops without the TCC grants — warn early so the user
     # knows why the hotkey/paste might not fire, with the exact panes to enable.
@@ -406,7 +406,7 @@ def run_headless(cfg: dict, args: argparse.Namespace) -> int:
     print("Loading model ...")  # actual engine/model is reported on the OK line below
     t0 = time.time()
     try:
-        transcriber.load()
+        transcriber = load_transcriber(transcriber, cfg["model"])
     except Exception as e:
         print(f"X Failed to load model: {e}")
         return 1

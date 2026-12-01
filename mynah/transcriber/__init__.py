@@ -6,8 +6,8 @@ Its GPU backend is **Vulkan** for every PC vendor (NVIDIA/AMD/Intel) and **Metal
 and there is a **CPU** build for machines with no usable GPU. Each backend is a self-contained
 ``whisper.cpp`` build the component manager installs into its own dir
 (``engines/whispercpp-{vulkan,cpu}`` under
-``runtime_data_dir()``); the active one is chosen by ``[hardware] backend`` (``auto`` picks the
-best installed pack). Everything runs on the **one GGML model format**, resolved from the
+``runtime_data_dir()``); the active one is chosen by ``[hardware] backend`` (``auto`` follows
+the GPU probe, and a GPU load that fails under ``auto`` is retried once on the CPU). Everything runs on the **one GGML model format**, resolved from the
 shared Hugging Face cache (see :mod:`mynah.models`).
 
 ``engine`` is effectively informational now — ``auto`` and every alias resolve to whisper.cpp
@@ -28,7 +28,7 @@ __all__ = ["Transcriber", "build_transcriber", "ggml_filename", "installed_ggml_
            "whispercpp_binary_dir", "lid_model_path", "vad_model_path",
            "engine_dir", "bundled_engine_dir", "active_engine_dir", "backend_present",
            "installed_backends", "normalize_backend", "resolve_backend", "set_backend",
-           "engine_for_file", "is_model_file"]
+           "engine_for_file", "is_model_file", "load_transcriber"]
 
 # Legacy engine values from the dual-engine era; accepted and remapped to whisper.cpp so
 # existing configs keep working after the single-engine rework.
@@ -49,6 +49,9 @@ _DEFAULT_BACKEND = "metal" if sys.platform == "darwin" else "vulkan"
 # change in Settings). Lets the existing `whispercpp_binary_dir(model_cfg)` call sites resolve
 # the right per-backend engine dir without threading `[hardware]` through every signature.
 _selected_backend: str | None = None
+
+# Does the hardware probe see a GPU? Probed once per process (it is slowish); see _gpu_found.
+_has_gpu: bool | None = None
 
 
 def normalize_backend(pref: str | None) -> str:
@@ -144,23 +147,41 @@ def installed_backends() -> list[str]:
     return [b for b in _BACKENDS if backend_present(b)]
 
 
+def _gpu_found() -> bool:
+    """Does the hardware probe (:func:`mynah.hardware.probe_gpu`) see a GPU? Cached."""
+    global _has_gpu
+    if _has_gpu is None:
+        try:
+            from ..hardware import probe_gpu
+
+            _has_gpu = probe_gpu().has_gpu
+        except Exception:
+            _has_gpu = True  # unknown: try the GPU; load_transcriber falls back to the CPU
+    return _has_gpu
+
+
+def _is_auto(pref: str | None = None) -> bool:
+    return normalize_backend(
+        pref or _selected_backend or os.environ.get("MYNAH_BACKEND")) == "auto"
+
+
 def resolve_backend(pref: str | None = None) -> str:
     """Map a backend preference to a concrete backend name.
 
-    ``auto`` (the default) picks the best **present** pack in this platform's priority order
-    (macOS: Metal then CPU; else Vulkan then CPU) — a pack bundled in the
-    frozen app counts the same as a downloaded one; if nothing is present yet it resolves to
-    the platform default (Metal on macOS, Vulkan elsewhere) so paths are well-defined for
+    ``auto`` (the default) follows the hardware probe: a GPU picks the GPU pack (Metal on
+    macOS, Vulkan elsewhere), no GPU picks the CPU pack. It takes the first **present** pack in
+    that order — a pack bundled in the frozen app counts the same as a downloaded one; if
+    nothing is present yet it resolves to the first in that order so paths are well-defined for
     setup + error messages. A concrete preference is honoured as-is; ``cuda`` (removed)
     resolves like ``auto``."""
     pref = normalize_backend(pref or _selected_backend or os.environ.get("MYNAH_BACKEND"))
     if pref in _BACKENDS:
         return pref
-    # auto (or anything unknown): first present in priority order, else the platform default.
-    for b in _BACKENDS:
+    order = _BACKENDS if _gpu_found() else ("cpu",) + tuple(b for b in _BACKENDS if b != "cpu")
+    for b in order:
         if backend_present(b):
             return b
-    return _DEFAULT_BACKEND
+    return order[0]
 
 
 def whispercpp_binary_dir(model_cfg: dict | None = None) -> Path:
@@ -283,6 +304,28 @@ def _build_wcpp(model_cfg: dict) -> Transcriber:
         model_path=str(model), binary_dir=str(bdir),
         port=int(os.environ.get("MYNAH_WHISPERCPP_PORT", "0")),  # 0 => pick a free port
     )
+
+
+def load_transcriber(t: Transcriber, model_cfg: dict) -> Transcriber:
+    """Load ``t`` (built by :func:`build_transcriber` from ``model_cfg``) and return the loaded
+    engine. Under the **Auto** backend a GPU load that fails is retried once on the CPU, with
+    one log line (e.g. Parakeet on a PC whose GPU has no working Vulkan driver). An explicit
+    backend pick never falls back: its error is raised as it is."""
+    try:
+        t.load()
+        return t
+    except Exception as e:
+        backend = resolve_backend(model_cfg.get("backend"))
+        if backend == "cpu" or not _is_auto(model_cfg.get("backend")):
+            raise
+        print(f"! {backend} load failed ({e}); the backend is Auto, so trying the CPU once.")
+        try:
+            cpu = build_transcriber(dict(model_cfg, backend="cpu"))
+            cpu.load()
+        except Exception as e2:
+            print(f"X the CPU load failed too: {e2}")
+            raise e from None
+        return cpu
 
 
 def build_transcriber(model_cfg: dict) -> Transcriber:
