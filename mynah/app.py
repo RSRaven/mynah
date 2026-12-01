@@ -1144,6 +1144,24 @@ class MynahApp:
         except Exception as e:
             print(f"! couldn't save settings window size: {e}")
 
+    def settings_window_position(self) -> tuple[int, int] | None:
+        """The remembered Settings-window top-left (x, y) in px, or None for centred."""
+        pos = str(self.cfg.get("ui", {}).get("settings_position", "") or "")
+        try:
+            x, y = (int(v) for v in pos.split(","))
+            return x, y
+        except ValueError:
+            return None
+
+    def save_settings_window_position(self, x: int, y: int) -> None:
+        """Persist the Settings-window position so it reopens there, also after a restart."""
+        pos = f"{int(x)},{int(y)}"
+        self.cfg.setdefault("ui", {})["settings_position"] = pos
+        try:
+            update_config_values({"ui": {"settings_position": pos}}, self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save settings window position: {e}")
+
     # --- wake-word "listening mode" -------------------------------
 
     def wakeword_enabled(self) -> bool:
