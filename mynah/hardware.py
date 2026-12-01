@@ -333,19 +333,12 @@ def probe_gpu() -> GpuInfo:
     return GpuInfo(vendor=None, name="CPU", vram_mb=0, source="none")
 
 
-def recommend_model(vram_mb: int, has_gpu: bool) -> str:
-    """Size the model to the hardware (auto mode). VRAM 0 = unknown -> conservative."""
-    if not has_gpu:
-        return "small"
-    if vram_mb == 0:
-        return "medium"      # GPU present but VRAM unknown: safe middle ground
-    if vram_mb >= 7000:
-        return "large-v3"    # ~3 GB at int8/f16 fits comfortably (RTX 2080 = 8 GB)
-    if vram_mb >= 4500:
-        return "large-v3-turbo"
-    if vram_mb >= 3000:
-        return "medium"
-    return "small"
+def recommend_model(vram_mb: int, has_gpu: bool) -> str:  # noqa: ARG001
+    """The model for new installs: Parakeet on every machine. It needs ~0.7 GB on a GPU and
+    runs ~10x realtime on a CPU, so the hardware does not change the pick."""
+    from .transcriber.parakeet import PARAKEET_NAME
+
+    return PARAKEET_NAME
 
 
 def cuda_is_optional(info: GpuInfo) -> bool:
