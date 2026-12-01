@@ -31,7 +31,7 @@ import numpy as np
 _C_FLOAT_P = ctypes.POINTER(ctypes.c_float)
 
 
-# --- struct layouts (mirror bench/_artifacts/wcpp-src/include/whisper.h) ------------------
+# --- struct layouts (mirror whisper.cpp's include/whisper.h) -------------------------------
 
 class _Aheads(ctypes.Structure):
     _fields_ = [("n_heads", ctypes.c_size_t), ("heads", ctypes.c_void_p)]

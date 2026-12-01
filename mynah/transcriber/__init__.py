@@ -1,8 +1,8 @@
-"""Pluggable ASR backend. `build_transcriber` constructs the one engine from config.
+"""Pluggable ASR backend. `build_transcriber` constructs the engine for the chosen model.
 
-After the bake-off **whisper.cpp is the single ASR engine** (CUDA parity with the
-old faster-whisper path on latency *and* accuracy — see ``bench/results/SINGLE_ENGINE.md``).
-Its GPU backend is **Vulkan** for every PC vendor (NVIDIA/AMD/Intel) and **Metal** on a Mac,
+Two engines: **transcribe.cpp** runs Parakeet (the default model, in a worker child, see
+:mod:`mynah.transcriber.parakeet`), and **whisper.cpp** runs the Whisper models.
+whisper.cpp's GPU backend is **Vulkan** for every PC vendor (NVIDIA/AMD/Intel) and **Metal** on a Mac,
 and there is a **CPU** build for machines with no usable GPU. Each backend is a self-contained
 ``whisper.cpp`` build the component manager installs into its own dir
 (``engines/whispercpp-{vulkan,cpu}`` under

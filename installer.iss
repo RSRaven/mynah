@@ -71,7 +71,7 @@ Filename: "{app}\{#MyAppExe}"; Description: "Launch Mynah"; Tasks: launchafter; 
 [Code]
 const
   { Stops every whisper-server.exe whose path is under %APPDIR% (the install folder) and waits
-    for it to exit. Only this install's processes; tests/test_orphan.py runs this line. }
+    for it to exit. Only this install's processes. }
   StopServersPs = '$d = ''%APPDIR%\''; Get-Process whisper-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -PassThru | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue';
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
