@@ -181,7 +181,7 @@ your actual dictation runs the full model.
 
 ### Models
 
-Pick a model in **Settings → Models** (or the tray model menu). Each row has its size and
+Pick a model in **Settings → Models**. Each row has its size and
 **Download**, **Use** and **Remove** buttons.
 
 | Model | Size | Notes |

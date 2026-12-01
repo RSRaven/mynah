@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-Pick a model in **Settings → Models** (or the tray model menu). Each row has its size and
+Pick a model in **Settings → Models**. Each row has its size and
 **Download**, **Use** and **Remove** buttons. Models live in the shared Hugging Face cache.
 
 | Model | Size | Notes |
