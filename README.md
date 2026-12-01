@@ -30,8 +30,8 @@ page:
 
 **First run** opens a short setup screen: Mynah detects your hardware, then downloads the
 speech model with a progress bar. The GPU engine (Vulkan + a CPU fallback) ships inside the
-app. The default model, Parakeet, also gets its small transcribe.cpp engine on first
-use. After that Mynah lives in the tray and starts quietly.
+app, and so does the transcribe.cpp engine for the default model, Parakeet. So only the model
+is fetched. After that Mynah lives in the tray and starts quietly.
 
 ## Install (macOS — Apple Silicon)
 

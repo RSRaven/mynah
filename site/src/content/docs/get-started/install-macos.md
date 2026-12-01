@@ -55,7 +55,7 @@ From a source checkout you can print the current grant status and the exact pane
 
 The **Metal engine** ships inside the `.app`, so the first launch downloads the speech
 model (Parakeet, `parakeet-tdt-0.6b-v3`, by default) with a progress bar, into the shared Hugging
-Face cache, plus Parakeet's small transcribe.cpp Metal pack.
+Face cache. Parakeet's transcribe.cpp Metal engine also ships inside the `.app`.
 After that it lives in the menu bar and starts quietly.
 
 The bird icon colour reflects state: **blue** idle · **red** recording · **amber** transcribing

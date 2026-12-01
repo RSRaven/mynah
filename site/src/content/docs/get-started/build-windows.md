@@ -79,8 +79,9 @@ The official **CI release** bundles the GPU engine inside the app: it stages the
 (~74 MB) and the upstream **CPU** pack into `build/_engines/` before PyInstaller runs (see
 [`scripts/stage_engines.py`](https://github.com/RSRaven/mynah/blob/master/scripts/stage_engines.py)),
 so a shipped `Mynah.exe` needs **no engine download** — only the **speech model** (e.g.
-`parakeet-tdt-0.6b-v3`) is fetched into the shared Hugging Face cache on first run. Parakeet
-also fetches its small transcribe.cpp pack into `%LOCALAPPDATA%\mynah\engines\`.
+`parakeet-tdt-0.6b-v3`) is fetched into the shared Hugging Face cache on first run. Parakeet's
+transcribe.cpp pack is staged the same way (`--pack transcribecpp-vulkan=dist\transcribecpp-vulkan-x64.zip`,
+made by `scripts\pack_transcribecpp.py`).
 
 A plain local `pyinstaller mynah.spec` with **no** `build/_engines/` falls back to the old
 behaviour: the app downloads the Vulkan pack into `%LOCALAPPDATA%\mynah\engines\` on first run.

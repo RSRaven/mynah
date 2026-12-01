@@ -58,11 +58,17 @@ def lib_filename() -> str:
 
 
 def parakeet_dir() -> Path:
-    """The transcribe.cpp pack folder: ``MYNAH_PARAKEET_DIR`` (dev override), else the
-    on-demand install dir under ``runtime_data_dir()``."""
+    """The transcribe.cpp pack folder: ``MYNAH_PARAKEET_DIR`` (dev override), else the pack
+    bundled in the frozen app (``_engines/transcribecpp-<pack>``), else the on-demand install
+    dir under ``runtime_data_dir()``."""
     d = os.environ.get("MYNAH_PARAKEET_DIR")
     if d:
         return Path(d)
+    from . import _bundled_root
+
+    root = _bundled_root()
+    if root is not None and pack_present(root / PACK_NAME):
+        return root / PACK_NAME
     from ..platform_layer import runtime_data_dir
 
     return runtime_data_dir() / "engines" / PACK_NAME

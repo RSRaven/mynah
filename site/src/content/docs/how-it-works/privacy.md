@@ -20,10 +20,10 @@ telemetry and no account.
 The GPU engine ships **inside the app** (Vulkan + CPU on Windows, Metal on macOS), so on first
 run the app fetches, with a progress bar, only:
 
-- the **speech model** (Parakeet by default, ~0.7 GB) into the shared Hugging Face cache;
-- for Parakeet, its small **transcribe.cpp** engine pack.
+- the **speech model** (Parakeet by default, ~0.7 GB) into the shared Hugging Face cache.
 
-These are static downloads of the model and engine — not your data going out. After that the app works fully offline.
+Parakeet's **transcribe.cpp** engine also ships inside the app. The model is a static download —
+not your data going out. After that the app works fully offline.
 
 ## Where files live
 

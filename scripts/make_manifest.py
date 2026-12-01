@@ -11,8 +11,8 @@ still listed (and published as release assets) with a ``"bundled": true`` marker
 *corrupted* in-app pack can self-heal by re-downloading into the runtime dir.
 
 The **transcribe.cpp** packs (Parakeet's runtime, repacked from upstream by
-``scripts/pack_transcribecpp.py``) are NOT bundled: the app downloads one on demand, the first
-time Parakeet (or a user's ``.gguf``) is downloaded or used.
+``scripts/pack_transcribecpp.py``) are bundled the same way (Windows: Vulkan + CPU in one pack;
+macOS: Metal + CPU) and listed for self-heal and for source runs.
 
 The output is written both into the build (``mynah/manifest.json``, so it ships inside the
 app) and uploaded as a release asset.
@@ -168,8 +168,8 @@ def main(argv: list[str] | None = None) -> int:
                     "Bundled in the macOS app; listed here only for self-heal re-download.",
         }
 
-    # transcribe.cpp packs (Parakeet's runtime): repacked upstream zips we host. Downloaded on
-    # demand, never bundled. Component names match transcriber.parakeet.PACK_NAME.
+    # transcribe.cpp packs (Parakeet's runtime): repacked upstream zips we host. Bundled in the
+    # app like the whisper.cpp packs. Component names match transcriber.parakeet.PACK_NAME.
     for zip_path, backend, asset in (
             (args.transcribecpp_vulkan_zip, "vulkan", "transcribecpp-vulkan-x64.zip"),
             (args.transcribecpp_metal_zip, "metal", "transcribecpp-metal-arm64.zip")):
@@ -178,13 +178,13 @@ def main(argv: list[str] | None = None) -> int:
         if not zip_path.is_file():
             sys.exit(f"ERROR: transcribe.cpp zip not found: {zip_path}")
         components[f"transcribecpp-{backend}"] = {
-            "kind": "engine", "backend": backend, "bundled": False,
+            "kind": "engine", "backend": backend, "bundled": True,
             "url": f"{base}/{asset}",
             "sha256": _sha256(zip_path),
             "size": zip_path.stat().st_size,
             "license": "MIT", "source": "mynah-release (upstream transcribe.cpp 0.5.2)",
-            "note": f"transcribe.cpp runtime for Parakeet ({backend} + CPU). Downloaded on "
-                    "demand, the first time Parakeet is downloaded or used.",
+            "note": f"transcribe.cpp runtime for Parakeet ({backend} + CPU). Bundled in the "
+                    "app; listed here for self-heal and source runs.",
         }
 
     # Upstream CPU pack (skipped in --merge-into mode — the base manifest already carries it

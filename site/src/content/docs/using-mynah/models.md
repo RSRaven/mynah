@@ -21,8 +21,8 @@ Pick a model in **Settings → Models** (or the tray model menu). Each row has i
 
 New installs use Parakeet. An existing config keeps its saved model.
 
-- It runs on [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp). Mynah downloads
-  its small engine pack the first time you use it.
+- It runs on [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp). That engine
+  ships inside the app.
 - It uses the **Backend** setting: Vulkan on a PC GPU, Metal on a Mac, CPU otherwise.
 - It finds the language itself and cannot pin one. **I'm speaking** is grey while it is active.
   Pick a Whisper model to pin a language.

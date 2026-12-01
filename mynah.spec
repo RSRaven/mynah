@@ -32,14 +32,17 @@ datas = [
 binaries = []
 
 # Bundled engine packs (CI stages them here; see scripts/stage_engines.py). Each
-# build/_engines/whispercpp-<backend>/ becomes _engines/whispercpp-<backend>/ in the bundle.
+# build/_engines/whispercpp-<backend>/ becomes _engines/whispercpp-<backend>/ in the bundle;
+# the same for Parakeet's build/_engines/transcribecpp-<pack>/ (its licenses/ subfolder too).
 # Optional: if the dir is missing, the app downloads the engine on first run as before.
 _engines_root = os.path.join("build", "_engines")
 if os.path.isdir(_engines_root):
     for _name in sorted(os.listdir(_engines_root)):
         _pack = os.path.join(_engines_root, _name)
         if os.path.isdir(_pack):
-            datas.append((os.path.join(_pack, "*"), os.path.join("_engines", _name)))
+            # The folder itself (not "<pack>/*"): PyInstaller then keeps subfolders such as
+            # licenses/ (a globbed folder would have its files flattened into the pack root).
+            datas.append((_pack, os.path.join("_engines", _name)))
             print(f"spec: bundling engine pack {_name}")
 else:
     print("spec: no build/_engines — engine packs will download on first run")

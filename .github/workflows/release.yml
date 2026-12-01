@@ -18,9 +18,9 @@ name: release
 #                 after `build` and reuses its manifest so the published manifest carries every
 #                 backend. The merge runs BEFORE PyInstaller, so the .app ships that manifest.
 #
-# Parakeet's runtime (transcribe.cpp 0.5.2, MIT) is NOT bundled: each job repacks the pinned
-# upstream .tar.gz as a release zip (scripts/pack_transcribecpp.py) and lists it in the
-# manifest; the app downloads it on demand (first Parakeet download or use).
+# Parakeet's runtime (transcribe.cpp 0.5.2, MIT) is bundled too: each job repacks the pinned
+# upstream .tar.gz as a release zip (scripts/pack_transcribecpp.py), stages it into the app
+# (Windows: transcribecpp-vulkan, macOS: transcribecpp-metal) and lists it in the manifest.
 
 on:
   push:
@@ -113,12 +113,13 @@ jobs:
             -Uri "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.1/whisper-bin-x64.zip" `
             -OutFile "dist/whispercpp-cpu-x64.zip"
 
-      - name: Stage engine packs (vulkan + cpu) into the bundle
+      - name: Stage engine packs (vulkan + cpu + transcribe.cpp) into the bundle
         shell: bash
         run: |
           python scripts/stage_engines.py --out build/_engines \
             --pack vulkan=dist/whispercpp-vulkan-x64.zip \
-            --pack cpu=dist/whispercpp-cpu-x64.zip
+            --pack cpu=dist/whispercpp-cpu-x64.zip \
+            --pack transcribecpp-vulkan=dist/transcribecpp-vulkan-x64.zip
 
       - name: Build app (PyInstaller, onedir/windowed)
         run: pyinstaller --noconfirm mynah.spec
@@ -224,7 +225,7 @@ jobs:
 
       # --- merge Metal + transcribe.cpp into the manifest the Windows job produced --------
       # Done before PyInstaller and copied into mynah/, so the .app ships the full manifest
-      # (Parakeet's pack is a real download on macOS, not only a self-heal).
+      # (real sha256 + size for its own packs' self-heal).
       - name: Download base manifest (vulkan + cpu)
         uses: actions/download-artifact@v8
         with:
@@ -249,10 +250,11 @@ jobs:
           pip install -e . pyinstaller pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-ApplicationServices pyobjc-framework-AVFoundation
 
       # --- bundle the Metal pack into the .app (no engine download on first run) -----------
-      - name: Stage engine pack (metal) into the bundle
+      - name: Stage engine packs (metal + transcribe.cpp) into the bundle
         run: |
           python scripts/stage_engines.py --out build/_engines \
-            --pack metal=dist/whispercpp-metal-arm64.zip
+            --pack metal=dist/whispercpp-metal-arm64.zip \
+            --pack transcribecpp-metal=dist/transcribecpp-metal-arm64.zip
 
       - name: Build app (PyInstaller, .app bundle)
         run: pyinstaller --noconfirm mynah.spec
