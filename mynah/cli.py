@@ -134,7 +134,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--permissions", action="store_true",
                    help="(macOS) Print the Microphone / Input Monitoring / Accessibility grant "
                         "status and the System Settings links, then exit.")
-    p.add_argument("--backend", choices=["auto", "vulkan", "cuda", "metal", "cpu"],
+    p.add_argument("--backend", choices=["auto", "vulkan", "metal", "cpu"],
                    help="Engine pack to run (auto = best installed; default GPU = Metal on "
                         "Apple Silicon, Vulkan elsewhere).")
     p.add_argument("--purge-runtime", action="store_true",
@@ -148,7 +148,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--engine", help="ASR engine: auto | whispercpp (single engine; legacy "
                                      "faster-whisper/cuda/cpu accepted).")
     p.add_argument("--model", "-m", help="Model name (e.g. medium, large-v3-turbo).")
-    p.add_argument("--device", choices=["auto", "cuda", "cpu"], help="Compute device.")
+    p.add_argument("--device", choices=["auto", "cpu"], help="Compute device.")
     p.add_argument("--compute-type", help="CTranslate2 compute type (e.g. float16).")
     p.add_argument("--language", "-l",
                    help='Pin a language code (e.g. en). Use "auto" to auto-detect.')
@@ -226,8 +226,6 @@ def _print_probe() -> None:
     """Print the hardware probe + recommended backend/model."""
     from .hardware import probe_gpu, recommend_backend
 
-    from .hardware import cuda_is_optional
-
     gpu = probe_gpu()
     backend, model, reason = recommend_backend(gpu)
     print("Hardware probe:")
@@ -242,13 +240,25 @@ def _print_probe() -> None:
              else "vulkan=default GPU backend · cpu=fallback")
     print(f"  backend : {backend}   ({_hint})")
     print(f"  model   : {model}")
-    if cuda_is_optional(gpu):
-        print("  note    : NVIDIA detected — the CUDA pack is an optional setup upgrade "
-              "for max speed (~1.3 GB).")
     print(f"  -> {reason}")
 
 
+def _parakeet_worker(argv: list[str]) -> int:
+    """``Mynah --parakeet-worker <pack dir> <gguf> <app pid> <cpu|gpu>``: the frozen app's
+    Parakeet worker child (from source it is ``python -m mynah.transcriber.parakeet``). Runs
+    before anything else: no log redirect, no tray, the pipe owns stdin/stdout."""
+    from .transcriber import parakeet
+
+    bdir, gguf = argv[0], argv[1]
+    ppid = int(argv[2]) if len(argv) > 2 else None
+    device = argv[3] if len(argv) > 3 else "gpu"
+    return parakeet._serve(bdir, gguf, ppid, device)
+
+
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["--parakeet-worker"]:
+        return _parakeet_worker(args_in[1:])
     _set_dpi_awareness()
     _set_app_user_model_id()
     _redirect_logs_if_windowed()
@@ -377,7 +387,7 @@ def run_headless(cfg: dict, args: argparse.Namespace) -> int:
     """
     # Heavy imports happen here, after the early-exit branches in main().
     from .controller import Controller
-    from .transcriber import build_transcriber, set_backend
+    from .transcriber import build_transcriber, load_transcriber, set_backend
 
     # On macOS the core loop silently no-ops without the TCC grants — warn early so the user
     # knows why the hotkey/paste might not fire, with the exact panes to enable.
@@ -396,7 +406,7 @@ def run_headless(cfg: dict, args: argparse.Namespace) -> int:
     print("Loading model ...")  # actual engine/model is reported on the OK line below
     t0 = time.time()
     try:
-        transcriber.load()
+        transcriber = load_transcriber(transcriber, cfg["model"])
     except Exception as e:
         print(f"X Failed to load model: {e}")
         return 1

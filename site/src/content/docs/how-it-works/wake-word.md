@@ -13,13 +13,13 @@ just to listen.
 - A tiny, **VAD-gated** spotter listens on the **CPU**. It only wakes on detected speech, so it
   isn't running a heavy model continuously.
 - When it hears the wake phrase, it starts a normal dictation — and only that dictation runs
-  `large-v3` on the GPU.
+  the full model on the GPU.
 - After you stop speaking (a trailing pause longer than the **stop delay**), it transcribes and
   inserts the text, exactly like push-to-talk.
 
 ## Why not always-on Whisper
 
-Running `large-v3` continuously to listen would waste the GPU and your battery, and keep the mic
+Running the full model continuously to listen would waste the GPU and your battery, and keep the mic
 permanently busy on the heavy model. The spotter-then-dictate design keeps the expensive model
 idle until you actually speak to it.
 

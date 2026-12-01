@@ -19,6 +19,6 @@ Mynah is **free and open-source under the [MIT License](https://github.com/RSRav
 ## Design principles
 
 - **Local-first.** Audio never leaves the machine; no cloud, no account.
-- **One engine, many backends.** whisper.cpp with Vulkan by default; CUDA/CPU/Metal behind the
-  same interface.
+- **Few engines, many backends.** Parakeet on transcribe.cpp and Whisper on whisper.cpp, behind
+  one interface; Vulkan / Metal / CPU.
 - **Stay out of the way.** A background tray app, not a window you manage.

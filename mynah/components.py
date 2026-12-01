@@ -8,10 +8,6 @@ hardware needs:
     asset, MIT, sha256-pinned.
   * **CPU** pack — the no-GPU fallback (single-engine), from the **upstream
     whisper.cpp release** (``whisper-bin-x64.zip``).
-  * **CUDA** pack (~700 MB, **optional**, NVIDIA opt-in) — the upstream
-    ``whisper-cublas-*-bin-x64.zip``, which **bundles its own cuBLAS** beside
-    ``whisper-server.exe`` (no PyPI ``nvidia-*`` wheels, no cuDNN — those left with
-    faster-whisper). Self-contained: the pack dir is the server's ``cwd``.
 
 Each pack is described in a pinned **manifest** (URL + version + sha256 + size). Install is
 ``fetch → verify sha256 → extract → atomic rename`` into ``engines/whispercpp-<backend>``
@@ -139,14 +135,14 @@ def _server_present(bdir: Path) -> bool:
 
 def is_bundled(backend: str) -> bool:
     """Does this backend ship **inside the app** (no download needed)? Windows ships
-    Vulkan + CPU, macOS ships Metal; the optional CUDA pack is never bundled."""
+    Vulkan + CPU, macOS ships Metal."""
     return bundled_engine_dir(backend) is not None
 
 
 def is_installed(backend: str) -> bool:
     """Is a usable engine pack present for ``backend`` — bundled in the app **or** downloaded?
     A bundled pack counts as installed, so first-run setup and the model download skip the
-    engine fetch entirely (only the optional CUDA upgrade is ever pulled on demand)."""
+    engine fetch entirely."""
     return _server_present(active_engine_dir(backend))
 
 
@@ -243,12 +239,12 @@ def _download(url: str, dest: Path, expected_size: int | None,
 
 # --- extract + atomic install -------------------------------------------------------------
 
-def _find_pack_root(extracted: Path) -> Path | None:
-    """Locate the dir within an extracted tree that holds the whisper-server binary (upstream
-    zips nest it under e.g. ``Release/``; our Vulkan zip has it at the root)."""
-    if (extracted / _SERVER_EXE).is_file():
+def _find_pack_root(extracted: Path, marker: str = _SERVER_EXE) -> Path | None:
+    """Locate the dir within an extracted tree that holds ``marker`` (the whisper-server
+    binary, or the transcribe library; upstream zips nest it under e.g. ``Release/``)."""
+    if (extracted / marker).is_file():
         return extracted
-    for p in extracted.rglob(_SERVER_EXE):
+    for p in extracted.rglob(marker):
         return p.parent
     return None
 
@@ -331,43 +327,69 @@ def install_engine(backend: str, progress: ProgressCb | None = None,
             progress(1, 1, f"{backend} engine already installed")
         return target
 
-    comp = component(engine_component_name(backend))
+    return _install_pack(engine_component_name(backend), backend, target, _SERVER_EXE,
+                         progress)
+
+
+def install_parakeet_pack(progress: ProgressCb | None = None, force: bool = False) -> Path:
+    """Download + install the transcribe.cpp pack Parakeet runs on (Windows: Vulkan + CPU,
+    macOS: Metal + CPU) into ``engines/transcribecpp-<pack>``. No-op when it is present (or
+    when ``MYNAH_PARAKEET_DIR`` points at a build that has it)."""
+    from .transcriber import parakeet as pk
+
+    if pk.pack_present() and not force:
+        if progress:
+            progress(1, 1, "transcribe.cpp engine already installed")
+        return pk.parakeet_dir()
+    target = _engines_root() / pk.PACK_NAME
+    return _install_pack(pk.PACK_NAME, "transcribe.cpp", target, pk.lib_filename(), progress)
+
+
+def _engines_root() -> Path:
+    return engine_dir("vulkan").parent
+
+
+def _install_pack(comp_name: str, label: str, target: Path, marker: str,
+                  progress: ProgressCb | None) -> Path:
+    """fetch → verify sha256 → extract → atomic rename of one manifest pack into ``target``.
+    ``marker`` is the file that proves the archive is the right pack."""
+    comp = component(comp_name)
     if comp is None:
         raise ComponentError(
-            f"no manifest entry for the {backend} engine pack — can't download it.")
+            f"no manifest entry for the {label} engine pack — can't download it.")
     url = comp.get("url")
     if not url:
-        raise ComponentError(f"manifest entry for {backend} has no url")
+        raise ComponentError(f"manifest entry for {label} has no url")
     expected_sha = (comp.get("sha256") or "").lower()
     expected_size = comp.get("size")
 
-    _check_disk_space(expected_size, backend)
+    _check_disk_space(expected_size, label)
 
-    work = Path(tempfile.mkdtemp(prefix=f"mynah-{backend}-", dir=str(_staging_dir())))
+    work = Path(tempfile.mkdtemp(prefix=f"mynah-{comp_name}-", dir=str(_staging_dir())))
     part = work / "pack.zip"
     try:
-        _download(url, part, expected_size, f"{backend} engine", progress)
+        _download(url, part, expected_size, f"{label} engine", progress)
 
         if expected_sha:
-            actual = _sha256(part, progress, f"{backend} engine")
+            actual = _sha256(part, progress, f"{label} engine")
             if actual.lower() != expected_sha:
                 raise ComponentError(
-                    f"sha256 mismatch for the {backend} pack "
+                    f"sha256 mismatch for the {label} pack "
                     f"(expected {expected_sha[:12]}…, got {actual[:12]}…) — refusing to install")
 
         if progress:
-            progress(expected_size or 0, expected_size, f"Extracting {backend} engine…")
+            progress(expected_size or 0, expected_size, f"Extracting {label} engine…")
         extract_dir = work / "x"
         with zipfile.ZipFile(part) as zf:
             zf.extractall(extract_dir)
-        pack_root = _find_pack_root(extract_dir)
+        pack_root = _find_pack_root(extract_dir, marker)
         if pack_root is None:
             raise ComponentError(
-                f"the {backend} pack has no {_SERVER_EXE} — wrong/empty archive?")
+                f"the {label} pack has no {marker} — wrong/empty archive?")
         _prepare_macos_pack(pack_root)
         _atomic_swap(pack_root, target)
         if progress:
-            progress(1, 1, f"{backend} engine installed")
+            progress(1, 1, f"{label} engine installed")
         return target
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -405,6 +427,24 @@ def remove_engine(backend: str) -> int:
     freed = installed_size(backend)
     shutil.rmtree(target, ignore_errors=True)
     return freed
+
+
+def remove_legacy_cuda_pack() -> bool:
+    """Delete the CUDA pack folder (CUDA was removed in 0.6.0; older versions put ~700 MB at
+    ``runtime_data_dir()/engines/whispercpp-cuda``). Only that exact real folder: a file, a
+    link or a junction there is left alone. True if it deleted the folder."""
+    from .platform_layer import runtime_data_dir
+
+    try:
+        root = runtime_data_dir().resolve() / "engines"
+        target = root / "whispercpp-cuda"
+        if (target.is_symlink() or getattr(target, "is_junction", lambda: False)()
+                or not target.is_dir() or target.resolve() != target):
+            return False
+    except OSError:
+        return False
+    shutil.rmtree(target, ignore_errors=True)
+    return not target.exists()
 
 
 def purge_all_engines() -> int:

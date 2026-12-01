@@ -10,8 +10,10 @@ Mynah is built and validated in phases, hardware by hardware.
 ## Now
 
 - **Windows + NVIDIA** — built and validated first (RTX 2080, 8 GB VRAM, Windows 11).
-- **Vulkan default** on any GPU (NVIDIA / AMD / Intel), with CUDA as an optional NVIDIA-only speed
-  pack and CPU as the universal fallback.
+- **Vulkan default** on any GPU (NVIDIA / AMD / Intel), CPU as the universal fallback. CUDA was
+  removed in 0.6.0 (same speed as Vulkan, ~1.3 GB extra).
+- **Parakeet default** (0.6.0): `parakeet-tdt-0.6b-v3` on transcribe.cpp, GPU or CPU. Whisper
+  models and your own `.bin` / `.gguf` files stay selectable.
 - **macOS (Apple Silicon)** — first-class target, validated on an M2 Pro: a **Metal** engine pack
   (bundled in the app), a `.dmg` installer, the menu-bar app, Cmd+V paste, TCC permission handling
   (with an in-app **Reset & re-grant** for stale grants after an update), and LaunchAgent

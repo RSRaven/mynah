@@ -71,7 +71,7 @@ Hardware probe:
   GPU     : NVIDIA  (NVIDIA GeForce RTX 2080)
   VRAM    : 8192 MB   [source: nvml]
   backend : vulkan   (vulkan=default GPU backend · cpu=fallback)
-  model   : large-v3
+  model   : parakeet-tdt-0.6b-v3
   -> ...
 ```
 

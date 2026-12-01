@@ -33,11 +33,12 @@ else:
 DEFAULTS: dict = {
     "model": {
         "engine": "auto",          # auto | whispercpp (single engine; legacy faster-whisper/cuda/cpu accepted)
-        "name": "large-v3",        # validated default on the RTX 2080; medium | large-v3-turbo | small | ...
+        "name": "parakeet-tdt-0.6b-v3",  # default (fast, GPU or CPU); large-v3 | large-v3-turbo | medium | small | ...
         "compute_type": "int8_float16",  # legacy faster-whisper knob — ignored by whisper.cpp
-        "device": "auto",          # auto | cuda | cpu (also picks GPU vs CPU for the LID gate)
+        "device": "auto",          # auto | cpu (also picks GPU vs CPU for the LID gate)
         "vad": True,               # legacy faster-whisper knob — ignored by whisper.cpp
         "beam_size": 5,            # legacy faster-whisper knob — whisper.cpp server uses greedy
+        "custom_files": [],        # your own .bin / .gguf model files (Settings, Add a model file)
     },
     "language": {
         "mode": "auto",            # auto | fixed
@@ -45,9 +46,9 @@ DEFAULTS: dict = {
         "multilingual": True,      # on: split mixed-language clips. off: one language per clip
     },
     "hardware": {
-        # Which whisper.cpp engine pack to run. auto = best installed (default GPU = Vulkan for
-        # every vendor; CPU floor). Override to pin vulkan | cuda | cpu.
-        "backend": "auto",         # auto | vulkan | cuda | metal | cpu
+        # Which engine pack to run. auto = best installed (GPU = Vulkan on PC, Metal on a
+        # Mac; CPU floor). Override to pin vulkan | metal | cpu.
+        "backend": "auto",         # auto | vulkan | metal | cpu
     },
     "hotkey": {
         "push_to_talk": _DEFAULT_PTT,   # hold to record, release to transcribe (walkie-talkie)
@@ -93,25 +94,27 @@ DEFAULT_CONFIG_TEMPLATE = """\
 
 [model]
 engine = "auto"                 # auto | whispercpp — single engine; legacy faster-whisper/cuda/cpu accepted
-name = "large-v3"               # whisper.cpp GGML model: large-v3 | large-v3-turbo | medium | small | ...
-device = "auto"                 # auto | cuda | cpu (also selects GPU vs CPU for the multilingual LID gate)
-# whisper.cpp is the only ASR engine. The GPU backend is set by *which build* you run — the
-# default is **Vulkan** for every GPU (NVIDIA/AMD/Intel; no cuBLAS/cuDNN download). CUDA is an
-# optional NVIDIA-only speed upgrade (a different whisper-server build); a CPU build covers
+name = "parakeet-tdt-0.6b-v3"   # parakeet-tdt-0.6b-v3 (default) | large-v3 | large-v3-turbo | medium | small | ...
+device = "auto"                 # auto | cpu (also selects GPU vs CPU for the multilingual LID gate)
+# Parakeet runs on transcribe.cpp; the Whisper models run on whisper.cpp. The GPU backend is
+# **Vulkan** for every PC GPU (NVIDIA/AMD/Intel) and **Metal** on a Mac; a CPU build covers
 # machines with no usable GPU. First run downloads the right pack + model for you.
-# Engine packs live in:   %LOCALAPPDATA%/mynah/engines/whispercpp-{vulkan,cuda,cpu}
+# Engine packs live in:   %LOCALAPPDATA%/mynah/engines/
 # Models live in the shared Hugging Face cache (~/.cache/huggingface/hub), reused across apps.
 # To use your own build/model instead, set MYNAH_WHISPERCPP_DIR / MYNAH_WHISPERCPP_MODEL,
 # or the pins below:
 # whispercpp_dir = ""
 # whispercpp_model = ""
 # compute_type / vad / beam_size are legacy faster-whisper knobs and are ignored by whisper.cpp.
+# Your own model files (Settings → Models → "Add a model file…"): .bin runs on whisper.cpp,
+# .gguf on transcribe.cpp. Mynah never copies or deletes them.
+# custom_files = []
 
 [hardware]
 # Which engine pack to run. auto = best installed (default GPU backend = Vulkan on PC for
-# every vendor, Metal on Apple Silicon; CPU fallback). Pin vulkan | cuda | metal | cpu to
+# every vendor, Metal on Apple Silicon; CPU fallback). Pin vulkan | metal | cpu to
 # override detection.
-backend = "auto"                # auto | vulkan | cuda | metal | cpu
+backend = "auto"                # auto | vulkan | metal | cpu
 
 [language]
 mode = "auto"                   # auto | fixed
@@ -183,6 +186,9 @@ def load_config(path: str | Path | None = None) -> dict:
         with open(p, "rb") as f:
             user = tomllib.load(f)
         _deep_merge(cfg, user)
+    hw = cfg.get("hardware")
+    if isinstance(hw, dict) and str(hw.get("backend", "")).lower() == "cuda":
+        hw["backend"] = "auto"  # CUDA was removed in 0.6.0
     return cfg
 
 
@@ -213,6 +219,26 @@ def _format_toml_value(value) -> str:
     if isinstance(value, (list, tuple)):  # arrays of scalars (e.g. a multi-combo hotkey)
         return "[" + ", ".join(_format_toml_value(v) for v in value) + "]"
     raise TypeError(f"Can't persist {type(value).__name__} to TOML: {value!r}")
+
+
+def _comment_start(rest: str) -> int:
+    """Index of the ``#`` that starts an inline comment in a TOML value, or -1. A ``#`` inside
+    a quoted string (a path like ``C:/models/#1/a.gguf``) is not a comment."""
+    quote = None
+    i = 0
+    while i < len(rest):
+        c = rest[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1  # skip the escaped character
+            elif c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c == "#":
+            return i
+        i += 1
+    return -1
 
 
 def update_config_values(updates: dict, path: str | Path | None = None) -> Path:
@@ -247,7 +273,7 @@ def update_config_values(updates: dict, path: str | Path | None = None) -> Path:
             if not km:
                 continue
             rest = km.group("rest")
-            hash_idx = rest.find("#")  # safe: our scalar values never contain '#'
+            hash_idx = _comment_start(rest)
             if hash_idx == -1:
                 trailing = ""
             else:  # keep the inline comment (and the whitespace run before it)

@@ -2,11 +2,12 @@
 
 Why this exists: a native tray menu closes after every click, so changing several things in a
 row means re-opening it each time. This window stays open and is also the **onboarding +
-download UI**: a **Models panel** (per-model status/size, Download / Use /
-Remove with a shared progress bar), a **Backend** selector (Auto / Vulkan / NVIDIA CUDA / CPU),
-a **run-at-login** toggle, plus the language / sound / multilingual / hotkey controls and the
-inline "press a shortcut…" capture prompt. On first run it opens in **setup mode** with a
-welcome banner and the recommended model.
+download UI**, in two tabs. **Models**: per-model status/size, Download / Use / Remove,
+"Add a model file…", a shared progress bar, and the **Backend** selector (Auto / Vulkan or
+Metal / CPU). **General**: language / sound / multilingual / listening mode / hotkey controls
+with the inline "press a shortcut…" capture prompt, **run at login**, and the macOS
+permissions. On first run it opens in **setup mode** on the Models tab with a welcome banner
+and the recommended model.
 
 Threading: Tk isn't thread-safe, so the whole window lives on its own thread with its own root
 + mainloop; every widget call happens on that thread (the build, the button callbacks, and the
@@ -23,6 +24,11 @@ from pathlib import Path
 _ASSETS = Path(__file__).parent / "assets"
 _ICO = _ASSETS / "mynah.ico"             # multi-size icon (crisp Windows titlebar)
 _ICON_PNG = _ASSETS / "tray-idle.png"      # blue VT badge (fallback for non-Windows)
+
+
+_NO_PIN_NOTE = "Parakeet detects the language itself; it can't pin one."
+_MODEL_FILETYPES = [("Model files", "*.bin *.gguf"), ("Whisper model (GGML)", "*.bin"),
+                    ("transcribe.cpp model (GGUF)", "*.gguf")]
 
 
 class SettingsWindow:
@@ -127,8 +133,8 @@ class SettingsWindow:
         self._root = root
         root.title("Mynah Settings")
         # Resizable: the window can be too tall for a short display, and users want a bigger one.
-        # Its size is remembered across sessions (see _place / _on_close); the content scrolls
-        # when the window is shorter than it, and stretches to fill when it's taller/wider.
+        # Its size is remembered across sessions (see _place / _on_close); the content stretches
+        # to fill when it's taller/wider.
         root.resizable(True, True)
         self._user_resized = False           # reset per open (this instance is reused on Windows)
         self._placed_size = None
@@ -154,48 +160,41 @@ class SettingsWindow:
                 root.iconphoto(True, self._icon_img)
         except Exception:
             pass
-        # Scrollable container: the window has grown (Models + Permissions + wake-word + hotkeys),
-        # and on a shorter display the bottom — including the Close button — could fall off-screen
-        # with no way to reach it. Hosting the content in a canvas + scrollbar (and clamping the
-        # window height in `_place`) guarantees every control, Close included, is always reachable.
+        # Two tabs (Models, General) with "Open config file…" and "Close" below them. Each tab
+        # fits a 768 px high screen, so there is no scroll container.
         root.rowconfigure(0, weight=1)
         root.columnconfigure(0, weight=1)
-        outer = ttk.Frame(root)
-        outer.grid(row=0, column=0, sticky="nsew")
-        canvas = tk.Canvas(outer, highlightthickness=0, borderwidth=0)
-        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        frm = ttk.Frame(canvas, padding=14)
-        frm_id = canvas.create_window((0, 0), window=frm, anchor="nw")
-        # Keep the scroll region in sync with the content, and stretch the inner frame to the
-        # canvas width so the layout doesn't collapse to its minimum.
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(frm_id, width=e.width))
-        frm.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        self._bind_mousewheel(canvas)
-        self._w["canvas"] = canvas
-        self._w["content"] = frm    # measured in _place for the natural window size
-        self._w["vsb"] = vsb
+        tabs = ttk.Notebook(root)
+        tabs.grid(row=0, column=0, sticky="nsew", padx=8, pady=(8, 0))
+        models_tab = ttk.Frame(tabs, padding=10)
+        general_tab = ttk.Frame(tabs, padding=10)
+        tabs.add(models_tab, text="Models")
+        tabs.add(general_tab, text="General")
+        tabs.select(models_tab)  # setup mode starts here too
+        self._w["tabs"] = tabs
         root.bind("<Escape>", lambda _e: self._on_close())  # safety net: always closable
         root.bind("<Configure>", self._on_configure)        # remember a user resize
         pad = {"padx": 8, "pady": 4}
-        r = 0
+
+        # === Models tab ======================================================
+        frm, r = models_tab, 0
 
         # --- setup-mode welcome banner -------------------------------------
         if self._setup:
             backend, model, reason = self.app.recommended()
             banner = ttk.Label(
-                frm, justify="left", wraplength=420, foreground="#0a5",
+                frm, justify="left", wraplength=460, foreground="#0a5",
                 text=("Welcome to Mynah! Pick a model below to download and start dictating.\n"
                       f"Recommended for your hardware: {model}  —  {reason}"))
             banner.grid(row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 8))
+            self._w["banner"] = banner
             r += 1
 
         # --- Models panel --------------------------------------------------
         models_lf = ttk.LabelFrame(frm, text="Models", padding=8)
         models_lf.grid(row=r, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 6))
         r += 1
+        self._w["models_lf"] = models_lf
         self._build_models_panel(tk, ttk, models_lf)
 
         # --- Backend selector ----------------------------------------------
@@ -210,34 +209,9 @@ class SettingsWindow:
         backend_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_backend())
         backend_cb.grid(row=r, column=1, columnspan=2, sticky="w", **pad)
         r += 1
-        if self.app.cuda_optional():
-            ttk.Label(frm, text="NVIDIA detected — CUDA is an optional speed upgrade "
-                                "(~700 MB, self-contained). Vulkan is the default and needs "
-                                "no extra download.",
-                      foreground="#777", wraplength=420, justify="left").grid(
-                row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 4))
-            r += 1
 
-        # --- macOS permissions --------------------------------------------
-        # Only on macOS, where three TCC grants gate the core loop and a stale grant after an
-        # update silently breaks the Cmd+V paste. The "Reset & re-grant" button clears the grants
-        # tied to the old build's code identity so the next launch re-prompts cleanly.
-        self._perm_rows = {}
-        if self.app.permissions_supported():
-            perm_lf = ttk.LabelFrame(frm, text="Permissions (macOS)", padding=8)
-            perm_lf.grid(row=r, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 6))
-            r += 1
-            self._build_permissions_panel(tk, ttk, perm_lf)
-
-        autostart_var = tk.BooleanVar(value=self.app.run_at_login())
-        ttk.Checkbutton(frm, text="Run Mynah at login", variable=autostart_var,
-                        command=self._on_autostart).grid(
-            row=r, column=0, columnspan=2, sticky="w", **pad)
-        r += 1
-
-        ttk.Separator(frm, orient="horizontal").grid(
-            row=r, column=0, columnspan=4, sticky="ew", pady=8)
-        r += 1
+        # === General tab =====================================================
+        frm, r = general_tab, 0
 
         # --- language ------------------------------------------------------
         ttk.Label(frm, text="I'm speaking").grid(row=r, column=0, sticky="w", **pad)
@@ -251,9 +225,13 @@ class SettingsWindow:
         lang_cb.grid(row=r, column=1, columnspan=2, sticky="w", **pad)
         self._install_typeahead(lang_cb, self._on_lang)
         r += 1
+        # Parakeet cannot pin a language: grey the choice out (the saved value stays).
+        lang_note = ttk.Label(frm, text="", foreground="#a60", wraplength=460, justify="left")
+        lang_note.grid(row=r, column=0, columnspan=4, sticky="w", padx=8)
+        r += 1
         ttk.Label(frm, text="Leave on Auto-detect. Pin a language only if auto-detect picks "
                             "the wrong one — a pinned language you don't speak gets translated.",
-                  foreground="#777", wraplength=420, justify="left").grid(
+                  foreground="#777", wraplength=460, justify="left").grid(
             row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 4))
         r += 1
 
@@ -301,16 +279,10 @@ class SettingsWindow:
                               command=lambda v: sil_val.config(text=f"{float(v) / 1000:.1f} s"))
         sil_scale.grid(row=3, column=1, sticky="w", padx=6)
         sil_scale.bind("<ButtonRelease-1>", lambda _e: self._on_wake_silence())
-        ttk.Label(wake_lf, justify="left", wraplength=420, foreground="#777",
+        ttk.Label(wake_lf, justify="left", wraplength=460, foreground="#777",
                   text='Say the phrase, pause, then speak. Raise "stop delay" if it cuts you '
-                       'off mid-phrase. A two-word carrier phrase ("hey mynah") triggers far '
-                       "more reliably than one bare word. The mic is read locally while this is on "
-                       "— nothing is uploaded.").grid(
+                       'off. Two words ("hey mynah") work best. Nothing is uploaded.').grid(
             row=4, column=0, columnspan=4, sticky="w", pady=(2, 0))
-
-        ttk.Separator(frm, orient="horizontal").grid(
-            row=r, column=0, columnspan=4, sticky="ew", pady=8)
-        r += 1
 
         # --- hotkeys -------------------------------------------------------
         ttk.Label(frm, text="Hold-to-talk").grid(row=r, column=0, sticky="w", **pad)
@@ -338,17 +310,32 @@ class SettingsWindow:
         cancel_btn.grid_remove()
         r += 1
 
-        ttk.Separator(frm, orient="horizontal").grid(
-            row=r, column=0, columnspan=4, sticky="ew", pady=8)
-        r += 1
-        ttk.Button(frm, text="Open config file…", command=self.app.open_config).grid(
+        autostart_var = tk.BooleanVar(value=self.app.run_at_login())
+        ttk.Checkbutton(frm, text="Run Mynah at login", variable=autostart_var,
+                        command=self._on_autostart).grid(
             row=r, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Button(frm, text="Close", command=self._on_close).grid(
-            row=r, column=3, sticky="e", **pad)
+        r += 1
+
+        # --- macOS permissions --------------------------------------------
+        # Only on macOS, where three TCC grants gate the core loop and a stale grant after an
+        # update silently breaks the Cmd+V paste. The "Reset & re-grant" button clears the grants
+        # tied to the old build's code identity so the next launch re-prompts cleanly.
+        self._perm_rows = {}
+        if self.app.permissions_supported():
+            perm_lf = ttk.LabelFrame(frm, text="Permissions (macOS)", padding=8)
+            perm_lf.grid(row=r, column=0, columnspan=4, sticky="ew", padx=6, pady=(0, 6))
+            r += 1
+            self._build_permissions_panel(tk, ttk, perm_lf)
+
+        # === below the tabs ==================================================
+        bar = ttk.Frame(root, padding=(14, 6, 14, 10))
+        bar.grid(row=1, column=0, sticky="ew")
+        ttk.Button(bar, text="Open config file…", command=self.app.open_config).pack(side="left")
+        ttk.Button(bar, text="Close", command=self._on_close).pack(side="right")
 
         self._w.update({
             "backend": backend_cb, "autostart": autostart_var,
-            "lang": lang_cb, "sound": sound_var, "multi": multi_var,
+            "lang": lang_cb, "lang_note": lang_note, "sound": sound_var, "multi": multi_var,
             "wake": wake_var, "wake_phrase": phrase_var, "wake_sens": sens_var,
             "wake_sil": sil_var,
             "ptt_val": ptt_val, "tog_val": tog_val, "status": status, "cancel": cancel_btn,
@@ -360,21 +347,31 @@ class SettingsWindow:
         self._poll()
 
     def _build_models_panel(self, tk, ttk, parent) -> None:
-        """One row per catalog model: name · status · Download/Use · Remove, with a shared
-        progress bar + status line below."""
+        """One row per catalog model: name · status · Download/Use · Remove (Forget for the
+        user's own file), an "Add a model file…" button, and a shared progress bar + status
+        line below."""
         for i, name in enumerate(self.app.model_catalog()):
-            ttk.Label(parent, text=name, width=20).grid(row=i, column=0, sticky="w", pady=2)
+            label = self.app.model_label(name)
+            if len(label) > 22:
+                label = label[:21] + "…"
+            ttk.Label(parent, text=label, width=20).grid(row=i, column=0, sticky="w", pady=2)
             st = ttk.Label(parent, text="", width=18, foreground="#555")
             st.grid(row=i, column=1, sticky="w", padx=6)
             action = ttk.Button(parent, text="…", width=10,
                                 command=lambda n=name: self._on_model_action(n))
             action.grid(row=i, column=2, padx=2)
-            remove = ttk.Button(parent, text="Remove", width=8,
-                                command=lambda n=name: self._on_remove(n))
+            custom = self.app.is_custom_model(name)
+            remove = ttk.Button(parent, text="Forget" if custom else "Remove", width=8,
+                                command=(lambda n=name: self._on_forget(n)) if custom
+                                else (lambda n=name: self._on_remove(n)))
             remove.grid(row=i, column=3, padx=2)
-            self._model_rows[name] = {"status": st, "action": action, "remove": remove}
+            self._model_rows[name] = {"status": st, "action": action, "remove": remove,
+                                      "custom": custom}
 
         n = len(self._model_rows)
+        ttk.Button(parent, text="Add a model file…", command=self._on_add_file).grid(
+            row=n, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        n += 1
         pb = ttk.Progressbar(parent, mode="determinate", maximum=100, length=320)
         pb.grid(row=n, column=0, columnspan=4, sticky="ew", pady=(8, 2))
         pstatus = ttk.Label(parent, text="", foreground="#1769aa", wraplength=360)
@@ -400,10 +397,9 @@ class SettingsWindow:
         ttk.Button(parent, text="Reset & re-grant",
                    command=self._on_reset_permissions).grid(
             row=n, column=0, columnspan=2, sticky="w", pady=(8, 2))
-        ttk.Label(parent, justify="left", wraplength=360, foreground="#777",
-                  text="Updated and dictation stopped pasting? macOS ties each grant to the app "
-                       "version. Click Reset, relaunch Mynah, then re-enable it under "
-                       "Accessibility and Input Monitoring.").grid(
+        ttk.Label(parent, justify="left", wraplength=460, foreground="#777",
+                  text="Stopped pasting after an update? Click Reset, relaunch Mynah, then "
+                       "re-enable it under Accessibility and Input Monitoring.").grid(
             row=n + 1, column=0, columnspan=4, sticky="w", pady=(0, 2))
 
     def _on_reset_permissions(self) -> None:
@@ -466,40 +462,17 @@ class SettingsWindow:
         except Exception:
             pass
 
-    def _bind_mousewheel(self, canvas) -> None:
-        """Scroll the canvas with the wheel/trackpad while the pointer is over the window. Bound
-        on enter / unbound on leave so it doesn't hijack scrolling elsewhere. macOS delivers a
-        small delta (±1 per notch); Windows delivers ±120 — normalise both to a unit scroll."""
-        def on_wheel(event):
-            delta = event.delta
-            if delta == 0:
-                return
-            step = -1 if delta > 0 else 1
-            if abs(delta) >= 120:          # Windows: 120 per notch
-                step = int(-delta / 120)
-            canvas.yview_scroll(step, "units")
-        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", on_wheel))
-        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
-
     def _place(self, root) -> None:
         """Size and position the window.
 
         Default size is the natural size the content wants, but each dimension is capped at 80%
         of the screen — so a small display never gets a window bigger than it (the content
-        scrolls when the window is shorter, and stretches to fill when it's taller/wider). If the
+        stretches to fill when it's taller/wider). If the
         user has resized the window before, that remembered size wins (clamped to the screen).
         Position: last session's position if we have one, else centred-ish."""
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        # Measure the *content* frame, not the root: the content lives in a fixed-size scroll
-        # canvas whose own request size doesn't reflect it, so root.winfo_req* comes out too
-        # small. Content width + scrollbar width is the real "as it was" natural width.
-        content, vsb = self._w.get("content"), self._w.get("vsb")
-        if content is not None:
-            reqw = content.winfo_reqwidth() + (vsb.winfo_reqwidth() if vsb else 0) + 2
-            reqh = content.winfo_reqheight() + 2
-        else:
-            reqw, reqh = root.winfo_reqwidth(), root.winfo_reqheight()
+        reqw, reqh = root.winfo_reqwidth(), root.winfo_reqheight()
         max_w, max_h = int(sw * 0.8), int(sh * 0.8)
         w, h = min(reqw, max_w), min(reqh, max_h)   # default: natural, capped at 80% of screen
         saved_w, saved_h = self.app.settings_window_size()
@@ -553,6 +526,38 @@ class SettingsWindow:
                 "they aren't present yet."):
             self.app.download_model(name)
 
+    def _on_add_file(self) -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(parent=self._root, title="Add a model file",
+                                          filetypes=_MODEL_FILETYPES)
+        if not path:
+            return
+        err = self.app.add_model_file(path)
+        if err:
+            self._messagebox.showerror("Mynah", err)
+            return
+        self._rebuild_models_panel()
+
+    def _on_forget(self, name: str) -> None:
+        self.app.forget_model_file(name)
+        self._rebuild_models_panel()
+
+    def _rebuild_models_panel(self) -> None:
+        """Rebuild the Models rows after the list of the user's files changed."""
+        import tkinter as tk
+        from tkinter import ttk
+
+        parent = self._w.get("models_lf")
+        if parent is None:
+            return
+        for child in parent.winfo_children():
+            child.destroy()
+        self._model_rows = {}
+        self._pulsing = False
+        self._build_models_panel(tk, ttk, parent)
+        self._sync_models()
+
     def _on_remove(self, name: str) -> None:
         if not self.app.model_is_installed(name):
             return
@@ -569,19 +574,6 @@ class SettingsWindow:
     def _on_backend(self) -> None:
         label = self._w["backend"].get()
         value = self._backend_to_value.get(label, "auto")
-        # Show the NVIDIA license + download prompt only the **first** time (pack not installed
-        # yet). Once installed, selecting CUDA just switches — no install/license dialog.
-        if value == "cuda" and not self.app.backend_installed("cuda"):
-            lic = self.app.cuda_license()
-            note = lic[0] if lic else "Installs NVIDIA cuBLAS under NVIDIA's CUDA Toolkit EULA."
-            url = lic[1] if lic else ""
-            if not self._messagebox.askokcancel(
-                    "Optional NVIDIA CUDA pack",
-                    f"{note}\n\n{url}\n\nDownload and use the CUDA backend?"):
-                # reverted: restore the previous selection
-                self._w["backend"].set(self._value_to_backend.get(
-                    self.app.current_backend(), label))
-                return
         self.app.select_backend(value)
 
     def _on_autostart(self) -> None:
@@ -886,8 +878,11 @@ class SettingsWindow:
             self._conf(w["status"], text=f"Loading {target}…")
         else:
             self._conf(w["status"], text="")
-            if str(w["lang"]["state"]) == "disabled":
-                self._conf(w["lang"], state="readonly")
+            pin = self.app.language_pinnable()
+            want = "readonly" if pin else "disabled"
+            if str(w["lang"]["state"]) != want:
+                self._conf(w["lang"], state=want)
+            self._conf(w["lang_note"], text="" if pin else _NO_PIN_NOTE)
 
         cur_lang = self._code_to_lang.get(self.app.current_language())
         if cur_lang and w["lang"].get() != cur_lang:
@@ -924,9 +919,11 @@ class SettingsWindow:
         busy = (self.app.is_busy() or self.app.is_loading()
                 or self.app.is_switching_model())
         loading = self.app.loading_model()  # the model being loaded/switched to (None when idle)
+        any_active = False
         for name, row in self._model_rows.items():
             installed = self.app.model_is_installed(name)
             active = self.app.is_active_model(name)
+            any_active = any_active or (active and installed and name != loading)
             text = self.app.model_status_text(name)          # "● Installed (3.1 GB)" / "↓ ~3.0 GB"
             # Mid-switch no model is "active" yet, so without this the target *and* the previous
             # model both read "Use". Flag the row being loaded so the switch is unambiguous.
@@ -940,14 +937,23 @@ class SettingsWindow:
                 self._conf(row["action"], text="Loading…", state="disabled")
             elif active:
                 self._conf(row["action"], text="Active", state="disabled")
+            elif row["custom"]:  # the user's file: Use, or nothing to do when it's gone
+                self._conf(row["action"], text="Use",
+                           state=("disabled" if (busy or not installed) else "normal"))
             elif installed:
                 self._conf(row["action"], text="Use", state=("disabled" if busy else "normal"))
             else:
                 self._conf(row["action"], text="Download",
                            state=("disabled" if busy else "normal"))
             self._conf(row["remove"],
-                       state=("normal" if (installed and not active and name != loading
-                                           and not busy) else "disabled"))
+                       state=("normal" if ((installed or row["custom"]) and not active
+                                           and name != loading and not busy)
+                              else "disabled"))
+
+        # The setup welcome ("Pick a model below…") is done once a model is active: hide it.
+        banner = self._w.get("banner")
+        if banner is not None and any_active and banner.winfo_manager():
+            banner.grid_remove()
 
         st = self.app.progress_state()
         pb, ps = self._w.get("progress"), self._w.get("pstatus")

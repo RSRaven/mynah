@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__
 from .config import DEFAULTS, update_config_values, write_default_config
 from .platform_layer import app_data_dir, config_path
+from .transcriber.parakeet import PARAKEET_NAME
 
 # Every language Whisper transcribes (code → display name), so the picker can offer them
 # all. Mirrors whisper.tokenizer.LANGUAGES (kept inline so building the menu needs no heavy
@@ -135,6 +136,7 @@ class MynahApp:
         # The configured model loads on a background thread; until then the engine is None and
         # a hotkey press gives a "pick a model first" prompt instead of crashing.
         self.transcriber = None
+        self._loaded_name: str | None = None  # the model in the engine (the config may differ)
         self._model_ready = False
         self._loading = False
         self._loading_name: str | None = None   # model name currently being loaded/switched to
@@ -230,8 +232,7 @@ class MynahApp:
         model_changed = bool(new_model) and new_model != self.cfg["model"].get("name")
         backend_changed = new_backend != old_backend
         if model_changed or backend_changed:
-            if new_model:
-                self.cfg["model"]["name"] = new_model
+            # The config name flips in _load_and_swap, only after a good load.
             self.cfg.setdefault("hardware", {}).update(new.get("hardware", {}))
             target = new_model or self.cfg["model"]["name"]
             if self._switching.acquire(blocking=False):
@@ -548,6 +549,9 @@ class MynahApp:
             return
         if name == self.current_model() and self._model_ready:
             return
+        if self._uses_transcribecpp(name) and not self._parakeet_pack_present():
+            self.download_model(name)  # installs the transcribe.cpp pack first, then loads
+            return
         if not self._switching.acquire(blocking=False):
             print("! still switching models — ignoring")
             return
@@ -557,11 +561,12 @@ class MynahApp:
         """Build + load `name`, swap it in, persist the choice. Holds `self._switching` (the
         caller acquires it). Used for both the first lazy load and later model switches."""
         from .tray import ERROR, IDLE, LOADING
-        from .transcriber import build_transcriber
+        from .transcriber import build_transcriber, load_transcriber
 
         self._loading = True
         self._loading_name = name
         self._model_error = None
+        prev = None  # the model unloaded for this switch, restored if the new one fails
         try:
             self.tray.set_status(LOADING)
             self.tray.refresh_menu()
@@ -570,18 +575,23 @@ class MynahApp:
             verb = "Loading" if not self._model_ready else "Switching →"
             print(f"{verb} model '{name}' ...")
             t0 = time.time()
+            # Construct first (cheap; raises FileNotFoundError on a missing file) so a missing
+            # model never costs the loaded one.
+            new = build_transcriber(model_cfg)
             # Free the current engine's VRAM *before* loading the replacement. A single 8 GB
             # GPU can't hold two large models at once — loading the new one first (≈6 GB peak
             # for two large-v3) makes whisper-server abort. Accepts a brief no-engine window
             # (a hotkey press then just says "loading"); the model lock keeps it safe.
             if self.transcriber is not None:
+                prev = self._loaded_name
                 self.controller.swap_transcriber(None)  # clears the ref + unloads under lock
                 self.transcriber = None
+                self._loaded_name = None
                 self._model_ready = False
-            new = build_transcriber(model_cfg)
-            new.load()
+            new = load_transcriber(new, model_cfg)  # Auto: a failed GPU load retries on CPU
             self.controller.swap_transcriber(new)
             self.transcriber = new
+            self._loaded_name = name
             self._model_ready = True
             changed = self.cfg["model"]["name"] != name
             self.cfg["model"]["name"] = name
@@ -606,12 +616,20 @@ class MynahApp:
             self._model_error = str(e)
             print(f"X Model '{name}' isn't installed: {e}")
             self.tray.set_status(IDLE)
-            self._enter_setup()
+            if prev and prev != name:
+                self._restore_model(prev)
+            if self._model_ready:  # a model still runs: say why, no setup screen
+                self._progress_done(f"Couldn't load {self.model_label(name)}: {e}")
+            else:
+                self._enter_setup()
         except Exception as e:
             self._model_error = str(e)
-            keep = self.current_model() if self._model_ready else "none"
-            print(f"X Failed to load '{name}': {e} — keeping {keep}")
+            print(f"X Failed to load '{name}': {e}")
+            self._progress_done(f"Couldn't load {self.model_label(name)}: {e}")
+            self.tray.notify(f"Couldn't load {self.model_label(name)}: {e}", "Mynah")
             self.tray.set_status(ERROR)
+            if prev and prev != name:
+                self._restore_model(prev)  # the failed load unloaded it; bring it back
             time.sleep(1.5)
             self.tray.set_status(IDLE)
         finally:
@@ -619,6 +637,29 @@ class MynahApp:
             self._loading_name = None
             self.tray.refresh_menu()
             self._switching.release()
+
+    def _restore_model(self, name: str) -> None:
+        """Load ``name`` again after a failed switch, and name it in the config again (the
+        macOS Settings window saves its pick before the menu-bar app loads it)."""
+        from .transcriber import build_transcriber, load_transcriber
+
+        try:
+            model_cfg = copy.deepcopy(self.cfg["model"])
+            model_cfg["name"] = name
+            old = load_transcriber(build_transcriber(model_cfg), model_cfg)
+            self.controller.swap_transcriber(old)
+            self.transcriber = old
+            self._loaded_name = name
+            self._model_ready = True
+            print(f"OK kept {name}")
+        except Exception as e:
+            print(f"X couldn't load {name} again: {e}")
+            return
+        self.cfg["model"]["name"] = name
+        try:
+            update_config_values({"model": {"name": name}}, self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save model choice: {e}")
 
     # --- Settings: backend + Models panel + downloads --------
 
@@ -645,25 +686,8 @@ class MynahApp:
             try:
                 self._recommended = recommend_backend()
             except Exception as e:
-                self._recommended = ("vulkan", "large-v3", f"probe failed: {e}")
+                self._recommended = ("vulkan", PARAKEET_NAME, f"probe failed: {e}")
         return self._recommended
-
-    def cuda_optional(self) -> bool:
-        from .hardware import cuda_is_optional, probe_gpu
-
-        try:
-            return cuda_is_optional(probe_gpu())
-        except Exception:
-            return False
-
-    def cuda_license(self) -> tuple[str, str] | None:
-        """The NVIDIA license note + link shown before a CUDA download (from the manifest)."""
-        from . import components
-
-        comp = components.component("whispercpp-cuda")
-        if not comp:
-            return None
-        return (comp.get("license_note", ""), comp.get("license_url", ""))
 
     # macOS permissions ---------------------------------------------------
 
@@ -732,12 +756,12 @@ class MynahApp:
 
     # backend selector ----------------------------------------------------
 
-    # macOS exposes only Metal (the Apple GPU backend) + CPU; Windows/Linux expose Vulkan
-    # (default) + the optional NVIDIA CUDA upgrade + CPU. "Auto" picks the best installed.
+    # macOS exposes Metal (the Apple GPU backend) + CPU; Windows/Linux expose Vulkan + CPU.
+    # "Auto" picks the best installed.
     _BACKEND_LABELS_DARWIN = [("Auto (recommended)", "auto"),
                               ("Metal — Apple GPU", "metal"), ("CPU", "cpu")]
     _BACKEND_LABELS_PC = [("Auto (recommended)", "auto"), ("Vulkan — any GPU", "vulkan"),
-                          ("NVIDIA CUDA", "cuda"), ("CPU", "cpu")]
+                          ("CPU", "cpu")]
 
     def backend_choices(self) -> list[tuple[str, str]]:
         if sys.platform == "darwin":
@@ -747,16 +771,9 @@ class MynahApp:
     def current_backend(self) -> str:
         return self.cfg.get("hardware", {}).get("backend", "auto")
 
-    def backend_installed(self, backend: str) -> bool:
-        """Whether the engine pack for ``backend`` is already downloaded (so the UI can skip
-        the install/license prompt)."""
-        from . import components
-
-        return components.is_installed(backend)
-
     def _target_backend(self, pref: str | None = None) -> str:
         """Concrete backend for installs: a pinned choice, else the probe's recommendation."""
-        from .transcriber import _BACKENDS  # ("vulkan","cuda","cpu")
+        from .transcriber import _BACKENDS  # ("vulkan","cpu") / ("metal","cpu")
 
         pref = (pref or self.current_backend()).lower()
         if pref in _BACKENDS:
@@ -789,7 +806,7 @@ class MynahApp:
         try:
             backend = self._target_backend(value)
             # An explicit (non-auto) pick must NOT silently degrade to CPU — surface the failure
-            # so the user knows Vulkan/CUDA didn't actually install (only "auto" may fall back).
+            # so the user knows the GPU pack didn't actually install (only "auto" may fall back).
             self._ensure_engine(backend, allow_cpu_fallback=(value == "auto"))
             # If a model is already chosen, restart the engine on the new backend — but only in
             # the live app. In the settings-only subprocess there's no engine to restart; persist
@@ -824,6 +841,7 @@ class MynahApp:
         for n in models.installed_asr_models():
             if n not in names:
                 names.append(n)
+        names += [f for f in self.custom_model_files() if f not in names]
         cur = self.current_model()
         if cur not in names:
             names.insert(0, cur)
@@ -832,6 +850,8 @@ class MynahApp:
     def model_status_text(self, name: str) -> str:
         from . import models
 
+        if self.is_custom_model(name):
+            return "your file" if self.model_is_installed(name) else "file not found"
         installed, size = models.model_status(name)
         gb = size / 1e9
         if installed:
@@ -841,13 +861,72 @@ class MynahApp:
     def model_is_installed(self, name: str) -> bool:
         from . import models
 
+        if self.is_custom_model(name):
+            try:
+                return Path(name).is_file()
+            except OSError:
+                return False
         return models.model_status(name)[0]
+
+    # the user's own model files -------------------------------------------
+
+    def custom_model_files(self) -> list[str]:
+        return [str(p) for p in (self.cfg["model"].get("custom_files") or [])]
+
+    def is_custom_model(self, name: str) -> bool:
+        from .transcriber import is_model_file
+
+        return is_model_file(name)
+
+    def model_label(self, name: str) -> str:
+        """The row label: the file name for the user's own file, else the model name."""
+        return Path(name).name if self.is_custom_model(name) else name
+
+    def add_model_file(self, path: str) -> str | None:
+        """Add the user's own .bin / .gguf to the Models list (Mynah never copies it).
+        Returns an error message, or None when it was added."""
+        from .transcriber import engine_for_file
+
+        path = str(Path(path))
+        try:
+            engine_for_file(path)
+        except ValueError as e:
+            return str(e)
+        files = self.custom_model_files()
+        if path not in files:
+            self._save_custom_files(files + [path])
+        return None
+
+    def forget_model_file(self, path: str) -> None:
+        """Drop the user's file from the list. The file itself is never deleted."""
+        if self.is_active_model(path) or path == self.current_model():
+            self.tray.notify(f"{self.model_label(path)} is the active model — switch first.",
+                             "Mynah")
+            return
+        self._save_custom_files([f for f in self.custom_model_files() if f != path])
+
+    def _save_custom_files(self, files: list[str]) -> None:
+        self.cfg["model"]["custom_files"] = files
+        try:
+            update_config_values({"model": {"custom_files": files}}, self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save the model file list: {e}")
+
+    def _uses_transcribecpp(self, name: str) -> bool:
+        """Parakeet, or the user's own .gguf: both run on the transcribe.cpp pack."""
+        from .transcriber import engine_for_file
+
+        if name == PARAKEET_NAME:
+            return True
+        return self.is_custom_model(name) and engine_for_file(name) == "transcribecpp"
 
     def active_model_name(self) -> str:
         """The model **actually loaded** in the engine (from its model file), which can differ
         from the configured name when a `MYNAH_WHISPERCPP_MODEL` env pin overrides it. Falls
         back to the configured name when nothing is loaded yet."""
         t = self.transcriber
+        if self.is_custom_model(self.current_model()):
+            return self.current_model()
         if self._model_ready and t is not None and hasattr(t, "model_path"):
             try:
                 stem = t.model_path.stem  # e.g. "ggml-large-v3"
@@ -876,24 +955,31 @@ class MynahApp:
 
         try:
             backend = self._target_backend()
+            # Always: whisper.cpp runs the language detector and the wake word, even when
+            # the dictation model is Parakeet.
             self._ensure_engine(backend)
-            self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
-            models.download_model(name, progress=self._progress_cb)
+            if self._uses_transcribecpp(name):
+                from . import components
+
+                components.install_parakeet_pack(progress=self._progress_cb)
+            if not self.is_custom_model(name):  # the user's own file needs no download
+                self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
+                models.download_model(name, progress=self._progress_cb)
             models.ensure_multilingual_weights(progress=self._progress_cb)
-            self.cfg["model"]["name"] = name
-            try:
-                update_config_values({"model": {"name": name}}, self.cfgpath)
-            except Exception:
-                pass
             # Settings-only (macOS subprocess): don't load the engine here — the live menu-bar
             # app does that when its config watcher sees the new model. Loading here would spawn
             # a second whisper-server and touch the absent controller.
             if self.controller is None:
+                self.cfg["model"]["name"] = name
+                try:
+                    update_config_values({"model": {"name": name}}, self.cfgpath)
+                except Exception:
+                    pass
                 self._progress_done(f"{name} installed — the app will load it.")
                 return
             self._progress_done(f"{name} ready — loading…")
             self._model_ready = False
-            self._reload_current()
+            self._reload_current(name)  # saves the name only after a good load
             self._progress_done(f"{name} installed.")
         except Exception as e:
             print(f"X download/install of '{name}' failed: {e}")
@@ -932,11 +1018,22 @@ class MynahApp:
             else:
                 raise
 
-    def _reload_current(self) -> None:
-        """(Re)load the configured model synchronously on this (already-busy) thread."""
+    def _parakeet_pack_present(self) -> bool:
+        from .transcriber.parakeet import pack_present
+
+        return pack_present()
+
+    def language_pinnable(self) -> bool:
+        """False while a transcribe.cpp model (Parakeet, or the user's .gguf) is active: it
+        cannot pin a language (the saved choice stays and applies again on a Whisper model)."""
+        return not self._uses_transcribecpp(self.current_model())
+
+    def _reload_current(self, name: str | None = None) -> None:
+        """(Re)load ``name`` (default: the configured model) synchronously on this
+        (already-busy) thread."""
         if not self._switching.acquire(blocking=False):
             return
-        self._load_and_swap(self.current_model())  # releases _switching in its finally
+        self._load_and_swap(name or self.current_model())  # releases _switching in its finally
 
     def remove_model(self, name: str) -> None:
         from . import models
@@ -1230,8 +1327,19 @@ class MynahApp:
 
     def _maybe_start_wakeword(self) -> None:
         """Start listening mode if the user wants it and the engine/tiny model are present."""
-        if self._wakeword_enabled and self._wakeword is None and self.wakeword_available():
+        if not self._wakeword_enabled or self._wakeword is not None:
+            return
+        if self.wakeword_available():
             self._start_wakeword()
+        elif not self._engine_installed():
+            # The spotter is whisper.cpp tiny: it needs the whisper.cpp pack even when the
+            # dictation model is Parakeet. Say so instead of skipping silently.
+            from .transcriber import whispercpp_binary_dir
+
+            msg = ("Listening mode can't start: the whisper.cpp engine is missing "
+                   f"({whispercpp_binary_dir(self.cfg['model'])}).")
+            print(f"! {msg}")
+            self.tray.notify(msg, "Mynah")
 
     def _start_wakeword(self) -> None:
         if self._wakeword is not None:
@@ -1536,6 +1644,17 @@ class MynahApp:
         self.tray.refresh_menu()
 
 
+def _remove_legacy_cuda_pack() -> None:
+    """Free the ~700 MB CUDA pack an older Mynah downloaded (CUDA was removed in 0.6.0)."""
+    from . import components
+
+    try:
+        if components.remove_legacy_cuda_pack():
+            print("i removed the old CUDA engine pack (no longer used)")
+    except Exception as e:
+        print(f"! couldn't remove the old CUDA engine pack: {e}")
+
+
 def run_tray(cfg: dict, args: argparse.Namespace) -> int:
     """Entry point for the tray app, called from `cli.main`."""
     from .tray import tray_available
@@ -1547,6 +1666,7 @@ def run_tray(cfg: dict, args: argparse.Namespace) -> int:
         return run_headless(cfg, args)
 
     cfgpath = args.config or config_path()
+    threading.Thread(target=_remove_legacy_cuda_pack, daemon=True).start()
     try:
         app = MynahApp(cfg, cfgpath)
     except Exception as e:

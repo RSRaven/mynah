@@ -69,6 +69,28 @@ Filename: "{app}\{#MyAppExe}"; Description: "Launch Mynah"; Tasks: launchafter; 
   Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  { Stops every whisper-server.exe whose path is under %APPDIR% (the install folder) and waits
+    for it to exit. Only this install's processes; tests/test_orphan.py runs this line. }
+  StopServersPs = '$d = ''%APPDIR%\''; Get-Process whisper-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -PassThru | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Cmd, Dir: String;
+  ResultCode: Integer;
+begin
+  { An older Mynah (0.5.5 and before) could leave its whisper-server running after a crash, and
+    a running server from the install folder blocks the file copy. Stop it first. }
+  Dir := ExpandConstant('{app}');
+  StringChangeEx(Dir, '''', '''''', True);
+  Cmd := StopServersPs;
+  StringChangeEx(Cmd, '%APPDIR%', Dir, True);
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "' + Cmd + '"', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;

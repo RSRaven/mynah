@@ -66,6 +66,27 @@ class Segment:
         return round(self.end / SR, 2)
 
 
+# The tiny LID can't tell Ukrainian from Russian (it flips between them inside one
+# Ukrainian sentence), so for grouping they are one label; the engine still auto-detects
+# each part's real language. A ru<->uk switch was never visible to this LID anyway.
+_SAME_GROUP = {"uk": "ru"}
+
+
+def _group(label: str | None) -> str | None:
+    return _SAME_GROUP.get(label, label)
+
+
+def _merge_same_language(segs: list[Segment]) -> list[Segment]:
+    """Join neighbours with the same label (a language spoken across a pause)."""
+    out: list[Segment] = []
+    for seg in segs:
+        if out and out[-1].lid_label == seg.lid_label:
+            out[-1].end = seg.end
+        else:
+            out.append(seg)
+    return out
+
+
 def _absorb_singletons(labels: list[str]) -> list[str]:
     """Smooth a per-window LID sequence: drop length-1 runs (isolated flips the tiny model
     produces near a language boundary) by folding them into the previous run — so one noisy
@@ -208,7 +229,7 @@ class MultilingualCoordinator:
                 w = span[start:start + win]
             lab, prob = self._lid.detect(w)
             if lab is not None and prob >= _LID_MIN_PROB:
-                labels.append(lab)
+                labels.append(_group(lab))
         return len(set(labels)) >= 2
 
     # --- segmentation -------------------------------------------------------
@@ -219,14 +240,7 @@ class MultilingualCoordinator:
         for v in vad:
             raw.extend(self._split_vad_segment(audio, int(v["start"]), int(v["end"])))
 
-        # Merge consecutive same-label segments (a language spoken across a pause, or two
-        # adjacent sub-windows the LID agreed on).
-        merged: list[Segment] = []
-        for seg in raw:
-            if merged and merged[-1].lid_label == seg.lid_label:
-                merged[-1].end = seg.end
-            else:
-                merged.append(seg)
+        merged = _merge_same_language(raw)
 
         # Fold any sub-_MIN_SEGMENT_S sliver into its neighbour so we never transcribe a
         # near-empty crumb (which whisper tends to hallucinate on).
@@ -237,7 +251,7 @@ class MultilingualCoordinator:
                 out[-1].end = seg.end
             else:
                 out.append(seg)
-        return out
+        return _merge_same_language(out)  # a fold can leave two same-label neighbours
 
     def _split_vad_segment(self, audio: np.ndarray, start: int, end: int) -> list[Segment]:
         """Label a speech segment with a sliding LID window; cut where the language changes."""
@@ -245,18 +259,20 @@ class MultilingualCoordinator:
         win = int(_SUBWIN_S * SR)
         if length <= win:  # too short to slide — one label for the whole thing
             lab, _ = self._lid.detect(audio[start:end])
-            return [Segment(start, end, lab)]
+            return [Segment(start, end, _group(lab))]
 
         hop = int(_SUBHOP_S * SR)
         centers: list[int] = []
         labels: list[str] = []
         pos = 0
+        # Short tail windows stay: they sometimes cut a sentence (a false full stop), but a
+        # short no-pause switch at the end needs them, and a missed switch loses words.
         while pos < length:
             w = audio[start + pos:start + min(pos + win, length)]
             lab, prob = self._lid.detect(w)
             if lab is not None and prob >= _LID_MIN_PROB:
                 centers.append(start + pos + min(win, length - pos) // 2)
-                labels.append(lab)
+                labels.append(_group(lab))
             pos += hop
         if not labels:
             return [Segment(start, end, None)]

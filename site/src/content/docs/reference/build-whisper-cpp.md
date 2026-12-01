@@ -57,14 +57,10 @@ cmake --build build-vulkan --config Release -j
 The runnable files land in `build-vulkan\bin\`: `whisper-server.exe`, `whisper.dll`, `ggml*.dll`.
 `WHISPER_BUILD_EXAMPLES=ON` is what builds `whisper-server`.
 
-### CPU-only or CUDA
+### CPU-only
 
 - **CPU** — drop `-DGGML_VULKAN=ON` for a plain build. It works anywhere; it's slower, so pick a
   smaller model (`medium`/`small`).
-- **CUDA** (NVIDIA, optional) — use `-DGGML_CUDA=ON` instead of Vulkan. Needs the CUDA toolkit and
-  pulls in cuBLAS/cuDNN (~1.3 GB). Vulkan is the default because it matches CUDA speed on the
-  tested hardware with no extra download — see
-  [Why whisper.cpp + Vulkan](/mynah/how-it-works/why-whisper-cpp-and-vulkan/).
 
 ## macOS (Apple Silicon, Metal)
 

@@ -37,5 +37,5 @@ downloads these for you; to point at your own, set the environment variables:
 
 The default GPU backend is **Vulkan** on PC and **Metal** on Apple Silicon — point
 `MYNAH_WHISPERCPP_DIR` at the matching `whisper-server` build and the backend follows the build.
-For the full build recipe (Vulkan / Metal / CPU / CUDA), see
+For the full build recipe (Vulkan / Metal / CPU), see
 [Build whisper.cpp](/mynah/reference/build-whisper-cpp/).

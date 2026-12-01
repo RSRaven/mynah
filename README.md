@@ -7,8 +7,8 @@ browser, anywhere. No cloud, no account, no per-word cost. Audio never leaves yo
 
 - **Activation:** a global push-to-talk hotkey, a tap-to-toggle hotkey, or an optional
   hands-free **wake word** (say *"hey mynah"*).
-- **Accurate & multilingual:** Whisper `large-v3` by default, auto-detects the language, and
-  can split clips that mix languages.
+- **Accurate & multilingual:** Parakeet by default (fast, GPU or CPU), Whisper models to pick
+  from, or your own model file. Auto-detects the language and can split clips that mix languages.
 - **Fast:** the model stays resident on the GPU, so a short utterance is transcribed in well
   under a second.
 - **Private:** 100% on-device. No telemetry.
@@ -30,8 +30,8 @@ page:
 
 **First run** opens a short setup screen: Mynah detects your hardware, then downloads the
 speech model with a progress bar. The GPU engine (Vulkan + a CPU fallback) ships inside the
-app, so only the model is fetched. After that it lives in the tray and starts quietly. The
-optional NVIDIA CUDA upgrade is the one engine pulled on demand, if you choose it.
+app, and so does the transcribe.cpp engine for the default model, Parakeet. So only the model
+is fetched. After that Mynah lives in the tray and starts quietly.
 
 ## Install (macOS — Apple Silicon)
 
@@ -177,14 +177,39 @@ the phrase, pause, and dictate**:
   continuously **on your machine only** while it's on.
 
 It never runs the full model just to listen: a tiny model gates on detected speech, and only
-your actual dictation runs `large-v3`.
+your actual dictation runs the full model.
+
+### Models
+
+Pick a model in **Settings → Models**. Each row has its size and
+**Download**, **Use** and **Remove** buttons.
+
+| Model | Size | Notes |
+|---|---|---|
+| `parakeet-tdt-0.6b-v3` (default) | ~0.7 GB | fast, punctuated, GPU or CPU; 25 European languages |
+| `large-v3` | ~3.1 GB | best Whisper accuracy; needs ~7 GB VRAM |
+| `large-v3-turbo` | ~1.6 GB | fast, near-large accuracy |
+| `large-v3-turbo-q5_0` | ~0.6 GB | quantized turbo, low VRAM |
+| `medium` | ~1.5 GB | low-VRAM fallback |
+| `small` | ~0.5 GB | CPU / minimal |
+
+**Parakeet** is the default for new installs. It runs on transcribe.cpp; the Whisper models run
+on whisper.cpp. Parakeet finds the language itself and cannot pin one, so **I'm speaking** is
+grey while it is active. Pick a Whisper model to pin a language. An existing config keeps its
+saved model.
+
+**Your own model file:** **Settings → Models → Add a model file…**. A `.bin` runs on
+whisper.cpp, a `.gguf` on transcribe.cpp. Mynah does not copy the file. **Forget** only removes
+it from the list; Mynah never deletes your file.
 
 ### Multilingual dictation (on by default)
 
 A single Whisper pass commits to one language per clip. With **Multilingual** on, a cheap
 language check runs first; single-language clips take the fast path, and only clips that
-actually mix languages are split and transcribed **each part in its own language**. Toggle it
-in Settings, with `--no-multilingual`, or `multilingual = false` under `[language]`.
+actually mix languages are split and transcribed **each part in its own language**. The language
+check can't tell Ukrainian from Russian, so a press that mixes only those two is transcribed in
+one pass. Toggle it in Settings, with `--no-multilingual`, or `multilingual = false` under
+`[language]`.
 
 ---
 
@@ -202,10 +227,10 @@ mynah --write-config [--force] # write a commented config.toml to %APPDATA%\myna
 
 | Flag | Meaning |
 |---|---|
-| `-m`, `--model NAME` | Model: `large-v3` (default), `large-v3-turbo`, `medium`, `small`, … |
+| `-m`, `--model NAME` | Model: `parakeet-tdt-0.6b-v3` (default), `large-v3`, `large-v3-turbo`, `medium`, `small`, … |
 | `-l`, `--language CODE` | Pin a language (e.g. `en`, `uk`, `pl`, `ru`); `auto` to auto-detect (default). |
-| `--backend {auto,vulkan,cuda,cpu}` | Engine pack to run. `auto` = best installed (Vulkan on any GPU, else CPU). |
-| `--device {auto,cuda,cpu}` | Compute device for the language-ID gate. |
+| `--backend {auto,vulkan,metal,cpu}` | Engine pack to run. `auto` = Vulkan on a PC GPU, Metal on a Mac, else CPU. |
+| `--device {auto,cpu}` | Compute device for the language-ID gate. |
 | `--multilingual` / `--no-multilingual` | Split mixed-language clips (default: on). |
 | `--wakeword` / `--no-wakeword` | Hands-free wake-word listening mode (default: off). |
 | `--wake-phrase "…"` | Set the wake phrase (e.g. `"hey mynah"`). |
@@ -223,8 +248,8 @@ Settings live in `%APPDATA%\mynah\config.toml` (created on first save); see
 [`config.example.toml`](./config.example.toml) for every option with comments. Command-line
 flags override the file; the Settings window and tray write changes back to it. Key sections:
 
-- `[model]` — `name` (the model), `device`.
-- `[hardware]` — `backend` = `auto | vulkan | cuda | cpu`.
+- `[model]` — `name` (the model), `device`, `custom_files` (your own model files).
+- `[hardware]` — `backend` = `auto | vulkan | metal | cpu`. An old `cuda` value means `auto`.
 - `[language]` — `mode` (`auto`/`fixed`), `fixed`, `multilingual`.
 - `[hotkey]` — `push_to_talk`, `toggle`, optional `wakeword` toggle.
 - `[insertion]` — `method` (`paste`/`type`), `restore_clipboard`.
@@ -241,22 +266,23 @@ cache (`~/.cache/huggingface/hub`), so they're reused across apps. Logs go to
 ## How it works
 
 ```
-[hotkey / wake word] → record mic → whisper.cpp (resident on GPU) → insert text at cursor
+[hotkey / wake word] → record mic → Parakeet or Whisper (resident on GPU) → insert text at cursor
 ```
 
 Mynah records 16 kHz mono audio while the hotkey is held (or after the wake word), runs it
-through a resident **whisper.cpp** model, and pastes the result at your cursor. The model stays
+through a resident model, and pastes the result at your cursor. Parakeet runs on
+**transcribe.cpp** in its own worker process; the Whisper models run on **whisper.cpp**. The model stays
 loaded between dictations for low latency. The same `whisper.dll` also powers the in-process
 language detector and the voice-activity splitter used for multilingual mode and the wake word
 — there's no second runtime.
 
 ### What's used
 
-- **Engine:** `whisper.cpp` (one engine for every platform; GGML model format).
-- **GPU backend:** **Vulkan** by default on any GPU (NVIDIA / AMD / Intel). **CUDA** is an
-  optional NVIDIA-only speed pack; **CPU** is the universal fallback. On Apple Silicon,
-  Metal/MLX (planned).
-- **Model:** `large-v3` by default (selectable). Stays resident in VRAM.
+- **Engines:** `transcribe.cpp` for Parakeet (GGUF), `whisper.cpp` for the Whisper models
+  (GGML). The tiny language check, the VAD and the wake word always use whisper.cpp.
+- **GPU backend:** **Vulkan** on any PC GPU (NVIDIA / AMD / Intel), **Metal** on Apple Silicon.
+  **CPU** is the universal fallback.
+- **Model:** `parakeet-tdt-0.6b-v3` by default (selectable). Stays resident in VRAM.
 - **Insertion:** clipboard paste by default (restores your previous clipboard), or simulated
   typing.
 
@@ -266,7 +292,7 @@ language detector and the voice-activity splitter used for multilingual mode and
 
 | Engine | Backends | Extra GPU download | Notes |
 |---|---|---|---|
-| **whisper.cpp** (used) | CPU · Vulkan · CUDA · Metal | none for Vulkan/CPU | one codebase + one model format for every platform |
+| **whisper.cpp** (used) | CPU · Vulkan · Metal | none for Vulkan/CPU | one codebase + one model format for every platform |
 | faster-whisper (CTranslate2) | CPU · CUDA | ~1.3 GB (cuBLAS/cuDNN) on GPU | NVIDIA-only on GPU; comparable speed & accuracy |
 
 **GPU backend** (RTX 2080, `large-v3`, warm — short dictation clip):
@@ -275,11 +301,10 @@ language detector and the voice-activity splitter used for multilingual mode and
 |---|---|---|---|---|
 | **Vulkan** (default, PC) | NVIDIA / AMD / Intel | none — engine ~74 MB; loader ships with the driver | sub-second | 0.012 |
 | **Metal** (default, Mac) | Apple Silicon | none — engine ~4 MB; uses the OS Metal stack | sub-second | 0.012 |
-| **CUDA** (optional) | NVIDIA only | ~1.3 GB (cuBLAS + cuDNN) | sub-second (≈ Vulkan) | 0.012 |
 | **CPU** (fallback) | any machine | none | several seconds (use a smaller model) | ≈ 0.012 |
 
-Vulkan reaches CUDA-level speed and identical accuracy on this hardware, with no extra
-download — which is why it's the default. CUDA remains available for cards where it's faster.
+CUDA was measured too: the same speed and accuracy as Vulkan, but a ~1.3 GB extra download
+(cuBLAS + cuDNN). Mynah uses Vulkan and does not ship CUDA.
 
 ---
 
@@ -291,12 +316,14 @@ download — which is why it's the default. CUDA remains available for cards whe
 - **Wake word too eager / not triggering:** adjust **Sensitivity**; raise **Stop delay** if it
   cuts you off mid-phrase.
 - **No GPU / wrong backend:** **Settings → Backend** overrides detection (Auto / Vulkan /
-  NVIDIA CUDA / CPU on PC; Auto / Metal / CPU on Mac). CPU always works as a fallback (pick a
-  smaller model like `small`).
+  CPU on PC; Auto / Metal / CPU on Mac). CPU always works as a fallback (Parakeet runs well on
+  CPU; for Whisper pick a smaller model like `small`).
 - **Paste doesn't land in some terminals:** a few use Ctrl+Shift+V — set `method = "type"` in
   `[insertion]` to simulate keystrokes instead.
-- **First transcription is slow (~2 s), later ones ~1 s:** normal GPU warm-up; the model stays
-  resident afterwards.
+- **First dictation after a model loads is slow:** the GPU builds its shaders on first use (up
+  to ~20 s for Parakeet on the first run or after a GPU driver update; the driver keeps them,
+  so later starts are fast). The app does this itself in the background right after a load; a
+  dictation in those first seconds waits for it, then the model stays resident.
 - **(macOS) Nothing happens when you hold the hotkey or it won't paste:** grant **Input
   Monitoring** + **Accessibility** in System Settings → Privacy & Security (and **Microphone**
   for capture). `mynah --permissions` prints what's missing. After a rebuild, re-grant if the

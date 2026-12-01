@@ -6,21 +6,25 @@ Build:
   macOS:    pyinstaller --noconfirm mynah.spec   ->   dist/Mynah.app  (menu-bar agent)
 
 The build bundles the per-OS **engine packs** so a healthy install needs no engine download:
-Windows ships **Vulkan + CPU**, macOS ships **Metal**. CI stages them into ``build/_engines/
-whispercpp-<backend>/`` (see ``scripts/stage_engines.py``) and they're added to ``datas`` below
-as ``_engines/…`` — at runtime :func:`mynah.transcriber.bundled_engine_dir` finds them under
-``sys._MEIPASS/_engines``. The **model** is still fetched on first run (shared Hugging Face
-cache), and the optional NVIDIA **CUDA** pack is the only engine downloaded on demand.
+Windows ships **Vulkan + CPU**, macOS ships **Metal**, and both ship the Parakeet
+(transcribe.cpp) pack. CI stages them into ``build/_engines/whispercpp-<backend>/`` and
+``build/_engines/transcribecpp-<pack>/`` (see ``scripts/stage_engines.py``) and they're added
+to ``datas`` below as ``_engines/…`` — at runtime :func:`mynah.transcriber.bundled_engine_dir`
+and :func:`mynah.transcriber.parakeet.parakeet_dir` find them under ``sys._MEIPASS/_engines``.
+The **model** is still fetched on first run (shared Hugging Face cache).
 
 If ``build/_engines`` is absent (a plain local ``pyinstaller mynah.spec`` with no staging) the
 build still works — it just falls back to the download-on-first-run behaviour. faster-whisper /
-CTranslate2 are gone (single-engine), so nothing CUDA-related is collected here.
+CTranslate2 are gone, so nothing CUDA-related is collected here.
 """
 
 import os
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs
+
+sys.path.insert(0, SPECPATH)  # noqa: F821 (PyInstaller defines it) — mynah/__init__.py has no imports
+from mynah import __version__  # noqa: E402 — the Mac app's version, so it never goes stale
 
 IS_MACOS = sys.platform == "darwin"
 
@@ -32,14 +36,17 @@ datas = [
 binaries = []
 
 # Bundled engine packs (CI stages them here; see scripts/stage_engines.py). Each
-# build/_engines/whispercpp-<backend>/ becomes _engines/whispercpp-<backend>/ in the bundle.
+# build/_engines/whispercpp-<backend>/ becomes _engines/whispercpp-<backend>/ in the bundle;
+# the same for Parakeet's build/_engines/transcribecpp-<pack>/ (its licenses/ subfolder too).
 # Optional: if the dir is missing, the app downloads the engine on first run as before.
 _engines_root = os.path.join("build", "_engines")
 if os.path.isdir(_engines_root):
     for _name in sorted(os.listdir(_engines_root)):
         _pack = os.path.join(_engines_root, _name)
         if os.path.isdir(_pack):
-            datas.append((os.path.join(_pack, "*"), os.path.join("_engines", _name)))
+            # The folder itself (not "<pack>/*"): PyInstaller then keeps subfolders such as
+            # licenses/ (a globbed folder would have its files flattened into the pack root).
+            datas.append((_pack, os.path.join("_engines", _name)))
             print(f"spec: bundling engine pack {_name}")
 else:
     print("spec: no build/_engines — engine packs will download on first run")
@@ -138,8 +145,8 @@ if IS_MACOS:
         info_plist={
             "CFBundleName": "Mynah",
             "CFBundleDisplayName": "Mynah",
-            "CFBundleShortVersionString": "0.5.2",
-            "CFBundleVersion": "0.5.2",
+            "CFBundleShortVersionString": __version__,
+            "CFBundleVersion": __version__,
             "LSUIElement": True,            # menu-bar agent, no Dock icon / app switcher entry
             "LSMinimumSystemVersion": "12.0",
             "NSMicrophoneUsageDescription":

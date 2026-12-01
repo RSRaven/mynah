@@ -17,6 +17,7 @@ lock so it can't race an in-flight transcription, and live language / sound togg
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 from typing import Callable
@@ -32,6 +33,15 @@ from .transcriber import Transcriber
 IDLE = "idle"
 RECORDING = "recording"
 TRANSCRIBING = "transcribing"
+
+# A sentence end at the very end of the text, maybe followed by closing quotes or brackets.
+_SENTENCE_END = re.compile(r"[.!?…][\"'”’»)\]]*$")
+
+
+def with_trailing_space(text: str) -> str:
+    """Add one space after a final sentence end (``.`` ``!`` ``?`` ``…``, also before a closing
+    quote or bracket), so the next dictation does not glue to it."""
+    return text + " " if _SENTENCE_END.search(text) else text
 
 
 class Controller:
@@ -91,6 +101,10 @@ class Controller:
         # Held during transcription *and* during a model swap, so swapping the model
         # never frees one out from under an in-flight transcribe() call.
         self._model_lock = threading.Lock()
+        self._warm_thread: threading.Thread | None = None
+        self._warm_stop = False  # set by stop(): no new warm-up clip after it
+        if transcriber is not None:  # the CLI loads the model before the controller
+            self._start_warm_up(transcriber)
 
         self._cmd_q: "queue.Queue[str | None]" = queue.Queue()
         self._audio_q: "queue.Queue[np.ndarray | None]" = queue.Queue()
@@ -243,20 +257,13 @@ class Controller:
                 t0 = time.time()
                 self._transcribing = True
                 with self._model_lock:
-                    if self.multilingual and self._multi is not None and self._multi.ready:
-                        # Coordinator holds the lock for the whole (multi-pass) clip, so a
-                        # model swap can't free the engine out from under it mid-stitch.
-                        text = self._multi.transcribe(
-                            audio, self.transcriber, language=self.language
-                        )
-                    else:
-                        text = self.transcriber.transcribe(audio, language=self.language)
+                    text = self._transcribe(audio)
                 elapsed = time.time() - t0
                 clip_s = len(audio) / self.samplerate
                 if text:
                     print(f'[{clip_s:.1f}s clip → {elapsed:.2f}s] "{text}"')
                     insert_text(
-                        text,
+                        with_trailing_space(text),
                         method=self.insert_method,
                         restore_clipboard=self.restore_clipboard,
                     )
@@ -272,6 +279,53 @@ class Controller:
                 if self._audio_q.empty() and not self.recorder.is_recording:
                     self._set_status(IDLE)
 
+    def _transcribe(self, audio: np.ndarray) -> str:
+        """One clip through the live model (and the multilingual split if on). The caller
+        holds the model lock."""
+        if self.multilingual and self._multi is not None and self._multi.ready:
+            # Coordinator holds the lock for the whole (multi-pass) clip, so a
+            # model swap can't free the engine out from under it mid-stitch.
+            return self._multi.transcribe(audio, self.transcriber, language=self.language)
+        return self.transcriber.transcribe(audio, language=self.language)
+
+    # --- GPU warm-up after a model load ---------------------------------------
+
+    def _start_warm_up(self, transcriber: Transcriber) -> None:
+        self._warm_thread = threading.Thread(target=self._warm_up, args=(transcriber,),
+                                             daemon=True)
+        self._warm_thread.start()
+
+    def _warm_up(self, transcriber: Transcriber) -> None:
+        """Run low-noise dummy clips through the dictation path once after a load: the GPU
+        compiles its shaders on first use (~10 s), so the first real dictation is not slow.
+        The model lock is taken per clip, so a dictation waits for one clip at most. The text
+        is thrown away; an error is one log line."""
+        rng = np.random.default_rng(0)  # low noise: digital silence can skip the encoder
+        t0 = time.time()
+        try:
+            for seconds in transcriber.warm_up_seconds:
+                if not self._warm_clip(transcriber, rng, seconds):
+                    return
+            if self.multilingual:
+                with self._multi_lock:  # let a preload in flight finish; never load it here
+                    pass
+                if self._multi is not None and self._multi.ready:
+                    if not self._warm_clip(transcriber, rng, 1.0):  # through the LID/VAD
+                        return
+        except Exception as e:
+            print(f"! warm-up failed: {e}")
+            return
+        print(f"OK warmed up in {time.time() - t0:.2f}s")
+
+    def _warm_clip(self, transcriber: Transcriber, rng, seconds: float) -> bool:
+        """One dummy clip under the model lock; False when the model is gone."""
+        audio = (rng.standard_normal(int(seconds * self.samplerate)) * 0.01).astype(np.float32)
+        with self._model_lock:
+            if self._warm_stop or self.transcriber is not transcriber:
+                return False  # quitting, or swapped out (the next model warms itself)
+            self._transcribe(audio)
+        return True
+
     # --- runtime reconfiguration (driven by the tray) -----------------------
 
     def swap_transcriber(self, new_transcriber: Transcriber | None) -> None:
@@ -280,7 +334,7 @@ class Controller:
 
         Caller is responsible for loading `new_transcriber` first (it's slow). The
         model lock makes this wait for any in-flight transcription, so we never
-        unload a model mid-clip.
+        unload a model mid-clip. A new model is then warmed up in the background.
         """
         with self._model_lock:
             old = self.transcriber
@@ -290,6 +344,8 @@ class Controller:
                 old.unload()
             except Exception as e:
                 print(f"! failed to unload previous model: {e}")
+        if new_transcriber is not None:
+            self._start_warm_up(new_transcriber)
 
     def set_language(self, code: str | None) -> None:
         """Pin a language ISO code, or None to auto-detect per clip."""
@@ -381,6 +437,11 @@ class Controller:
         self._worker_thread.start()
 
     def stop(self) -> None:
+        # End the warm-up before the app unloads the model: a warm clip cut by the unload
+        # would start a new Parakeet worker during shutdown.
+        self._warm_stop = True
+        if self._warm_thread is not None:
+            self._warm_thread.join(timeout=10.0)
         if not self._running:
             return
         self._running = False

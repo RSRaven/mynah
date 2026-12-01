@@ -8,18 +8,26 @@
 
 [model]
 engine = "auto"                 # auto | whispercpp — single engine; legacy faster-whisper/cuda/cpu accepted
-name = "large-v3"               # whisper.cpp GGML model: large-v3 | large-v3-turbo | medium | small | ...
-device = "auto"                 # auto | cuda | cpu (also selects GPU vs CPU for the multilingual LID gate)
-# whisper.cpp is the only ASR engine. The GPU backend is set by *which build* you point it
-# at — the default is **Vulkan** for every GPU (NVIDIA/AMD/Intel; no cuBLAS/cuDNN download).
-# CUDA is an optional NVIDIA-only speed upgrade (a different whisper-server build); a CPU
-# build covers machines with no usable GPU. Until auto-download lands, point these at
-# a prebuilt whisper-server build + GGML model, or set env vars MYNAH_WHISPERCPP_DIR /
-# MYNAH_WHISPERCPP_MODEL. Defaults:
-#   %APPDATA%/mynah/engines/whispercpp  and  %APPDATA%/mynah/models/ggml-large-v3.bin
+name = "parakeet-tdt-0.6b-v3"   # parakeet-tdt-0.6b-v3 (default) | large-v3 | large-v3-turbo | medium | small | ...
+device = "auto"                 # auto | cpu (also selects GPU vs CPU for the multilingual LID gate)
+# Parakeet runs on transcribe.cpp; the Whisper models run on whisper.cpp. The GPU backend is
+# **Vulkan** for every PC GPU (NVIDIA/AMD/Intel) and **Metal** on a Mac; a CPU build covers
+# machines with no usable GPU. First run downloads the right pack + model for you.
+# Engine packs live in:   %LOCALAPPDATA%/mynah/engines/
+# Models live in the shared Hugging Face cache (~/.cache/huggingface/hub), reused across apps.
+# To use your own build/model instead, set MYNAH_WHISPERCPP_DIR / MYNAH_WHISPERCPP_MODEL,
+# or the pins below:
 # whispercpp_dir = ""
 # whispercpp_model = ""
 # compute_type / vad / beam_size are legacy faster-whisper knobs and are ignored by whisper.cpp.
+# Your own model files (Settings → Models → "Add a model file…"): .bin runs on whisper.cpp,
+# .gguf on transcribe.cpp. Mynah never copies or deletes them.
+# custom_files = []
+
+[hardware]
+# Which engine pack to run. auto = Vulkan on a PC GPU, Metal on Apple Silicon, else CPU.
+# Pin vulkan | metal | cpu to override detection. An old "cuda" value means auto.
+backend = "auto"                # auto | vulkan | metal | cpu
 
 [language]
 mode = "auto"                   # auto | fixed
