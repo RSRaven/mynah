@@ -14,9 +14,9 @@ Write a fully-commented starter file with `mynah --write-config`.
 
 ## Sections
 
-- `[model]` — `name` (the model), `device`.
-- `[hardware]` — `backend` = `auto | vulkan | cuda | metal | cpu` (default GPU is Vulkan on PC,
-  Metal on Apple Silicon).
+- `[model]` — `name` (the model), `device`, `custom_files` (your own model files).
+- `[hardware]` — `backend` = `auto | vulkan | metal | cpu` (default GPU is Vulkan on PC, Metal on
+  Apple Silicon). An old `cuda` value means `auto`.
 - `[language]` — `mode` (`auto`/`fixed`), `fixed`, `multilingual`.
 - `[hotkey]` — `push_to_talk`, `toggle`, optional `wakeword` toggle. Defaults are `f9`/`f10` on
   Windows and `cmd+shift+space`/`ctrl+shift+space` on macOS.
@@ -30,11 +30,12 @@ Write a fully-commented starter file with `mynah --write-config`.
 ```toml
 [model]
 engine = "auto"                 # auto | whispercpp
-name = "large-v3"               # large-v3 | large-v3-turbo | medium | small | ...
-device = "auto"                 # auto | cuda | cpu (also the multilingual LID gate)
+name = "parakeet-tdt-0.6b-v3"   # parakeet-tdt-0.6b-v3 | large-v3 | large-v3-turbo | medium | small | ...
+device = "auto"                 # auto | cpu (also the multilingual LID gate)
+custom_files = []               # your own .bin / .gguf model files
 
 [hardware]
-backend = "auto"                # auto | vulkan | cuda | metal | cpu (Vulkan on PC, Metal on Apple Silicon)
+backend = "auto"                # auto | vulkan | metal | cpu (Vulkan on PC, Metal on Apple Silicon)
 
 [language]
 mode = "auto"                   # auto | fixed

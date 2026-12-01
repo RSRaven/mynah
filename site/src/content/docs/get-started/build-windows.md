@@ -45,8 +45,8 @@ What [`mynah.spec`](https://github.com/RSRaven/mynah/blob/master/mynah.spec) doe
 - Pulls in the PortAudio DLL (`sounddevice`) and the model-manager HTTP stack
   (`huggingface_hub`, `requests`, `certifi`).
 - **Excludes** the heavy ML stacks (`faster_whisper`, `ctranslate2`, `torch`, …) — Mynah is
-  single-engine (whisper.cpp), so nothing CUDA-related is collected. This is what keeps the build
-  small.
+  built on whisper.cpp and transcribe.cpp, so nothing CUDA-related is collected. This is what
+  keeps the build small.
 
 ## 2. Installer (Inno Setup, optional)
 
@@ -79,7 +79,8 @@ The official **CI release** bundles the GPU engine inside the app: it stages the
 (~74 MB) and the upstream **CPU** pack into `build/_engines/` before PyInstaller runs (see
 [`scripts/stage_engines.py`](https://github.com/RSRaven/mynah/blob/master/scripts/stage_engines.py)),
 so a shipped `Mynah.exe` needs **no engine download** — only the **speech model** (e.g.
-`large-v3`) is fetched into the shared Hugging Face cache on first run.
+`parakeet-tdt-0.6b-v3`) is fetched into the shared Hugging Face cache on first run. Parakeet
+also fetches its small transcribe.cpp pack into `%LOCALAPPDATA%\mynah\engines\`.
 
 A plain local `pyinstaller mynah.spec` with **no** `build/_engines/` falls back to the old
 behaviour: the app downloads the Vulkan pack into `%LOCALAPPDATA%\mynah\engines\` on first run.
@@ -91,9 +92,6 @@ python scripts\stage_engines.py --out build\_engines `
   --pack cpu=dist\whispercpp-cpu-x64.zip
 pyinstaller --noconfirm mynah.spec
 ```
-
-The optional NVIDIA **CUDA** pack (~1.3 GB) is never bundled — it's the one engine fetched on
-demand, if you opt in.
 
 ## The Vulkan engine pack (you don't need this to build the app)
 

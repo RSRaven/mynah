@@ -39,4 +39,4 @@ phrase, pause, and dictate**:
   **on your machine only** while it's on.
 
 It never runs the full model just to listen: a tiny model gates on detected speech, and only your
-actual dictation runs `large-v3`. See [how the wake word works](/mynah/how-it-works/wake-word/).
+actual dictation runs the full model. See [how the wake word works](/mynah/how-it-works/wake-word/).

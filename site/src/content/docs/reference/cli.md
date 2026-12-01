@@ -26,10 +26,10 @@ mynah --purge-ui               # open the per-model delete checklist for the sha
 
 | Flag | Meaning |
 |---|---|
-| `-m`, `--model NAME` | Model: `large-v3` (default), `large-v3-turbo`, `medium`, `small`, … |
+| `-m`, `--model NAME` | Model: `parakeet-tdt-0.6b-v3` (default), `large-v3`, `large-v3-turbo`, `medium`, `small`, … |
 | `-l`, `--language CODE` | Pin a language (e.g. `en`, `uk`, `pl`, `ru`); `auto` to auto-detect (default). |
-| `--backend {auto,vulkan,cuda,metal,cpu}` | Engine pack to run. `auto` = best installed (Vulkan on PC GPUs, Metal on Apple Silicon, else CPU). |
-| `--device {auto,cuda,cpu}` | Compute device for the language-ID gate. |
+| `--backend {auto,vulkan,metal,cpu}` | Engine pack to run. `auto` = best installed (Vulkan on PC GPUs, Metal on Apple Silicon, else CPU). |
+| `--device {auto,cpu}` | Compute device for the language-ID gate. |
 | `--multilingual` / `--no-multilingual` | Split mixed-language clips (default: on). |
 | `--wakeword` / `--no-wakeword` | Hands-free wake-word listening mode (default: off). |
 | `--wake-phrase "…"` | Set the wake phrase (e.g. `"hey mynah"`). |
