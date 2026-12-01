@@ -143,6 +143,35 @@ def paste_modifier():
     return Key.cmd if sys.platform == "darwin" else Key.ctrl
 
 
+def monitor_work_area(x: int, y: int) -> tuple[int, int, int, int] | None:
+    """Windows: the work area (left, top, right, bottom) of the monitor at or nearest to the
+    point (x, y), in the same pixels Tk uses (the process is DPI-aware). A second monitor that
+    is gone resolves to the nearest one that is left. None elsewhere / on failure: the caller
+    then uses Tk's own screen size."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _MonitorInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        u = ctypes.windll.user32
+        u.MonitorFromPoint.restype = wintypes.HMONITOR
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        mon = u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # MONITOR_DEFAULTTONEAREST
+        info = _MonitorInfo()
+        info.cbSize = ctypes.sizeof(_MonitorInfo)
+        if not mon or not u.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return None
+        r = info.rcWork
+        return r.left, r.top, r.right, r.bottom
+    except Exception:
+        return None
+
+
 # --- "run at login" ----------------------------------------------------------
 #
 # Windows: a per-user ``HKCU\...\Run`` registry value. The Inno installer can set the same

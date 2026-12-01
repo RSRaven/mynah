@@ -43,7 +43,6 @@ class SettingsWindow:
         self._lifecycle_lock = threading.Lock()  # serialize show()/teardown decisions
         self._setup = False                  # opened in first-run setup mode
         self._icon_img = None               # keep a ref so the window icon isn't GC'd
-        self._last_geometry = None          # remember position across re-opens (session)
         self._placed_size = None            # (w, h) we sized the window to in _place
         self._user_resized = False          # user dragged an edge → persist the new size
         self._current_size = None           # latest (w, h) seen from a resize <Configure>
@@ -469,7 +468,7 @@ class SettingsWindow:
         of the screen — so a small display never gets a window bigger than it (the content
         stretches to fill when it's taller/wider). If the
         user has resized the window before, that remembered size wins (clamped to the screen).
-        Position: last session's position if we have one, else centred-ish."""
+        Position: where the user last closed it (kept on a screen), else centred-ish."""
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         reqw, reqh = root.winfo_reqwidth(), root.winfo_reqheight()
@@ -483,17 +482,24 @@ class SettingsWindow:
         # Remember what we placed so a later <Configure> can tell a real user-resize (which we
         # persist) apart from this initial mapping and from position-only moves.
         self._placed_size = (w, h)
-        if self._last_geometry:
-            try:
-                # Honour the remembered position; use the size we just computed.
-                root.geometry(self._last_geometry)
-                root.update_idletasks()
-                root.geometry(f"{w}x{h}+{root.winfo_x()}+{root.winfo_y()}")
-                return
-            except Exception:
-                pass
-        x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 4)
+        pos = self.app.settings_window_position()
+        if pos:
+            # Set size + position in ONE call. The window is still withdrawn here, so reading
+            # winfo_x/winfo_y back gives 0,0 (that sent every re-open to the top-left corner).
+            x, y = self._on_screen(pos[0], pos[1], w, h, sw, sh)
+        else:
+            x, y = max(0, (sw - w) // 2), max(0, (sh - h) // 4)
         root.geometry(f"{w}x{h}+{x}+{y}")
+
+    @staticmethod
+    def _on_screen(x: int, y: int, w: int, h: int, sw: int, sh: int) -> tuple[int, int]:
+        """Move a remembered top-left so the whole w×h window is on a screen: the monitor at
+        (or nearest to) its centre on Windows, Tk's screen elsewhere. A position saved on a
+        monitor that is gone now comes back onto one that is left."""
+        from .platform_layer import monitor_work_area
+
+        left, top, right, bottom = monitor_work_area(x + w // 2, y + h // 2) or (0, 0, sw, sh)
+        return (max(left, min(x, right - w)), max(top, min(y, bottom - h)))
 
     def _on_configure(self, event) -> None:
         """Flag a genuine user resize (dragging an edge) so its size is persisted on close.
@@ -792,8 +798,10 @@ class SettingsWindow:
             self.app.cancel_hotkey_capture()
         root = self._root
         if root is not None:
-            try:  # remember the POSITION across re-opens (session only).
-                self._last_geometry = f"+{root.winfo_x()}+{root.winfo_y()}"
+            try:  # remember the POSITION across re-opens and app restarts (not a minimized one)
+                pos = (root.winfo_x(), root.winfo_y())
+                if root.state() == "normal" and pos != self.app.settings_window_position():
+                    self.app.save_settings_window_position(*pos)
             except Exception:
                 pass
             # Persist the SIZE only if the user actually resized the window. Left auto (0×0)

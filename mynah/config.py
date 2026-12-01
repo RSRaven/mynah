@@ -85,6 +85,7 @@ DEFAULTS: dict = {
     "ui": {                        # window state remembered across sessions (win/mac)
         "settings_width": 0,       # Settings window size in px. 0 = auto (natural size, capped
         "settings_height": 0,      # at 80% of the screen); set once you resize the window.
+        "settings_position": "",   # "x,y" of its top-left corner, saved on close. "" = centred.
     },
 }
 
@@ -166,6 +167,8 @@ max_seconds = 120             # safety cap on one hands-free dictation (it ends 
 # 80% of the screen). Normally you don't edit these by hand.
 settings_width = 0
 settings_height = 0
+# Settings window position "x,y", saved when you close it. "" = centred.
+settings_position = ""
 """
 
 
