@@ -102,6 +102,7 @@ class Controller:
         # never frees one out from under an in-flight transcribe() call.
         self._model_lock = threading.Lock()
         self._warm_thread: threading.Thread | None = None
+        self._warm_stop = False  # set by stop(): no new warm-up clip after it
         if transcriber is not None:  # the CLI loads the model before the controller
             self._start_warm_up(transcriber)
 
@@ -320,8 +321,8 @@ class Controller:
         """One dummy clip under the model lock; False when the model is gone."""
         audio = (rng.standard_normal(int(seconds * self.samplerate)) * 0.01).astype(np.float32)
         with self._model_lock:
-            if self.transcriber is not transcriber:
-                return False  # swapped out: the next model warms itself
+            if self._warm_stop or self.transcriber is not transcriber:
+                return False  # quitting, or swapped out (the next model warms itself)
             self._transcribe(audio)
         return True
 
@@ -436,6 +437,11 @@ class Controller:
         self._worker_thread.start()
 
     def stop(self) -> None:
+        # End the warm-up before the app unloads the model: a warm clip cut by the unload
+        # would start a new Parakeet worker during shutdown.
+        self._warm_stop = True
+        if self._warm_thread is not None:
+            self._warm_thread.join(timeout=10.0)
         if not self._running:
             return
         self._running = False
