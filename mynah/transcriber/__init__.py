@@ -27,7 +27,8 @@ from .base import Transcriber
 __all__ = ["Transcriber", "build_transcriber", "ggml_filename", "installed_ggml_models",
            "whispercpp_binary_dir", "lid_model_path", "vad_model_path",
            "engine_dir", "bundled_engine_dir", "active_engine_dir", "backend_present",
-           "installed_backends", "normalize_backend", "resolve_backend", "set_backend"]
+           "installed_backends", "normalize_backend", "resolve_backend", "set_backend",
+           "engine_for_file", "is_model_file"]
 
 # Legacy engine values from the dual-engine era; accepted and remapped to whisper.cpp so
 # existing configs keep working after the single-engine rework.
@@ -229,6 +230,47 @@ def _wcpp_paths(model_cfg: dict) -> tuple[Path, Path]:
     return Path(bdir), Path(resolved)
 
 
+# --- the user's own model file (Settings, "Add a model file…") ----------------------------
+
+_FILE_ENGINES = {".bin": "whispercpp", ".gguf": "transcribecpp"}
+
+
+def engine_for_file(path) -> str:
+    """The engine for a user's model file: ``.bin`` (GGML) -> whisper.cpp, ``.gguf`` ->
+    transcribe.cpp. Anything else raises ValueError."""
+    ext = Path(str(path)).suffix.lower()
+    if ext not in _FILE_ENGINES:
+        raise ValueError(f"{Path(str(path)).name}: pick a .bin (Whisper) or .gguf "
+                         "(transcribe.cpp) model file")
+    return _FILE_ENGINES[ext]
+
+
+def is_model_file(name) -> bool:
+    """True when a model name is a path to the user's own file (not a catalog name)."""
+    s = str(name or "")
+    return (Path(s).suffix.lower() in _FILE_ENGINES
+            and ("/" in s or "\\" in s or Path(s).is_absolute()))
+
+
+def _build_from_file(model_cfg: dict) -> Transcriber:
+    """Build the engine for the user's own model file. Mynah never copies or changes it."""
+    path = Path(model_cfg["name"])
+    if not _is_file(path):
+        raise FileNotFoundError(f"{path.name}: file not found ({path})")
+    if engine_for_file(path) == "transcribecpp":
+        from .parakeet import build_parakeet
+
+        return build_parakeet(model=path, backend=resolve_backend(model_cfg.get("backend")))
+    from .whispercpp_server import WhisperCppServer
+
+    bdir = whispercpp_binary_dir(model_cfg)
+    if not _is_file(_server_exe(bdir)):
+        raise FileNotFoundError(f"whisper.cpp not found: need {_server_exe(bdir).name} in "
+                                f"{bdir}. Download a Whisper model in Settings first.")
+    return WhisperCppServer(model_path=str(path), binary_dir=str(bdir),
+                            port=int(os.environ.get("MYNAH_WHISPERCPP_PORT", "0")))
+
+
 def _wcpp_available(bdir: Path, model: Path) -> bool:
     return _is_file(_server_exe(bdir)) and _is_file(model)
 
@@ -255,6 +297,8 @@ def build_transcriber(model_cfg: dict) -> Transcriber:
 
     if model_cfg.get("name") == PARAKEET_NAME:  # transcribe.cpp, in its own worker child
         return build_parakeet(backend=resolve_backend(model_cfg.get("backend")))
+    if is_model_file(model_cfg.get("name")):  # the user's own .bin / .gguf
+        return _build_from_file(model_cfg)
 
     engine = str(model_cfg.get("engine", "auto")).lower()
     if engine in _LEGACY_ALIASES:
