@@ -429,6 +429,24 @@ def remove_engine(backend: str) -> int:
     return freed
 
 
+def remove_legacy_cuda_pack() -> bool:
+    """Delete the CUDA pack folder (CUDA was removed in 0.6.0; older versions put ~700 MB at
+    ``runtime_data_dir()/engines/whispercpp-cuda``). Only that exact real folder: a file, a
+    link or a junction there is left alone. True if it deleted the folder."""
+    from .platform_layer import runtime_data_dir
+
+    try:
+        root = runtime_data_dir().resolve() / "engines"
+        target = root / "whispercpp-cuda"
+        if (target.is_symlink() or getattr(target, "is_junction", lambda: False)()
+                or not target.is_dir() or target.resolve() != target):
+            return False
+    except OSError:
+        return False
+    shutil.rmtree(target, ignore_errors=True)
+    return not target.exists()
+
+
 def purge_all_engines() -> int:
     """Remove every installed engine pack + staging scratch (uninstall step). Bytes freed."""
     freed = 0

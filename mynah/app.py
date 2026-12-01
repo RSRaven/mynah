@@ -1543,6 +1543,17 @@ class MynahApp:
         self.tray.refresh_menu()
 
 
+def _remove_legacy_cuda_pack() -> None:
+    """Free the ~700 MB CUDA pack an older Mynah downloaded (CUDA was removed in 0.6.0)."""
+    from . import components
+
+    try:
+        if components.remove_legacy_cuda_pack():
+            print("i removed the old CUDA engine pack (no longer used)")
+    except Exception as e:
+        print(f"! couldn't remove the old CUDA engine pack: {e}")
+
+
 def run_tray(cfg: dict, args: argparse.Namespace) -> int:
     """Entry point for the tray app, called from `cli.main`."""
     from .tray import tray_available
@@ -1554,6 +1565,7 @@ def run_tray(cfg: dict, args: argparse.Namespace) -> int:
         return run_headless(cfg, args)
 
     cfgpath = args.config or config_path()
+    threading.Thread(target=_remove_legacy_cuda_pack, daemon=True).start()
     try:
         app = MynahApp(cfg, cfgpath)
     except Exception as e:
