@@ -23,6 +23,9 @@ import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs
 
+sys.path.insert(0, SPECPATH)  # noqa: F821 (PyInstaller defines it) — mynah/__init__.py has no imports
+from mynah import __version__  # noqa: E402 — the Mac app's version, so it never goes stale
+
 IS_MACOS = sys.platform == "darwin"
 
 datas = [
@@ -142,8 +145,8 @@ if IS_MACOS:
         info_plist={
             "CFBundleName": "Mynah",
             "CFBundleDisplayName": "Mynah",
-            "CFBundleShortVersionString": "0.5.2",
-            "CFBundleVersion": "0.5.2",
+            "CFBundleShortVersionString": __version__,
+            "CFBundleVersion": __version__,
             "LSUIElement": True,            # menu-bar agent, no Dock icon / app switcher entry
             "LSMinimumSystemVersion": "12.0",
             "NSMicrophoneUsageDescription":
