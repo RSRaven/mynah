@@ -14,6 +14,82 @@ from pathlib import Path
 APP_NAME = "mynah"
 
 
+_job = None  # Windows: the Job object that holds our child servers (see tie_child_to_app)
+
+
+def _windows_job():
+    """One Job object per app process, with KILL_ON_JOB_CLOSE. The app holds its only handle
+    and never closes it, so Windows closes it, and kills every process in it, when the app
+    exits in any way (a clean quit, a crash, Task Manager's End task)."""
+    global _job
+    if _job is not None:
+        return _job
+    import ctypes
+    from ctypes import wintypes
+
+    class _Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                    ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t),
+                    ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class _Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", _Basic),
+                    ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                            wintypes.DWORD]
+    job = k32.CreateJobObjectW(None, None)
+    if not job:
+        raise OSError(ctypes.get_last_error(), "CreateJobObject failed")
+    info = _Extended()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+    _job = (k32, job)
+    return _job
+
+
+def tie_child_to_app(proc) -> None:
+    """Make the child process ``proc`` (a ``subprocess.Popen``) die with this app, even on a
+    hard kill or a crash. Windows: a Job object with KILL_ON_JOB_CLOSE. macOS/Linux: a tiny
+    ``sh`` watch that stops ``proc`` once this app's PID is gone (it ends by itself when
+    ``proc`` ends first). Best effort: a failure is logged, never raised."""
+    import subprocess
+
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            k32, job = _windows_job()
+            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            if not k32.AssignProcessToJobObject(job, int(proc._handle)):
+                raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+        else:
+            subprocess.Popen(
+                ["/bin/sh", "-c",
+                 'while kill -0 "$1" 2>/dev/null && kill -0 "$2" 2>/dev/null; do sleep 1; done; '
+                 'kill "$2" 2>/dev/null',
+                 "mynah-watch", str(os.getpid()), str(proc.pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception as e:
+        print(f"! couldn't tie pid {proc.pid} to the app ({e}); it may outlive a crash")
+
+
 def app_data_dir() -> Path:
     """Per-OS application data directory for **config + logs** (created on demand).
 

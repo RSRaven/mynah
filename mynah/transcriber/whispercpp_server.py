@@ -123,6 +123,9 @@ class WhisperCppServer(Transcriber):
             # app is windowed). 0 on non-Windows.
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        from ..platform_layer import tie_child_to_app
+
+        tie_child_to_app(self._proc)  # dies with the app, even on a hard kill or a crash
         try:
             self._wait_ready()
         except BaseException:
