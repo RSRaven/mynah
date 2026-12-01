@@ -187,6 +187,7 @@ class SettingsWindow:
                 text=("Welcome to Mynah! Pick a model below to download and start dictating.\n"
                       f"Recommended for your hardware: {model}  —  {reason}"))
             banner.grid(row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 8))
+            self._w["banner"] = banner
             r += 1
 
         # --- Models panel --------------------------------------------------
@@ -918,9 +919,11 @@ class SettingsWindow:
         busy = (self.app.is_busy() or self.app.is_loading()
                 or self.app.is_switching_model())
         loading = self.app.loading_model()  # the model being loaded/switched to (None when idle)
+        any_active = False
         for name, row in self._model_rows.items():
             installed = self.app.model_is_installed(name)
             active = self.app.is_active_model(name)
+            any_active = any_active or (active and installed and name != loading)
             text = self.app.model_status_text(name)          # "● Installed (3.1 GB)" / "↓ ~3.0 GB"
             # Mid-switch no model is "active" yet, so without this the target *and* the previous
             # model both read "Use". Flag the row being loaded so the switch is unambiguous.
@@ -946,6 +949,11 @@ class SettingsWindow:
                        state=("normal" if ((installed or row["custom"]) and not active
                                            and name != loading and not busy)
                               else "disabled"))
+
+        # The setup welcome ("Pick a model below…") is done once a model is active: hide it.
+        banner = self._w.get("banner")
+        if banner is not None and any_active and banner.winfo_manager():
+            banner.grid_remove()
 
         st = self.app.progress_state()
         pb, ps = self._w.get("progress"), self._w.get("pstatus")
