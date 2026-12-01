@@ -168,8 +168,11 @@ def resolve_vad_model() -> Path | None:
 # --- availability for the Settings Models panel -------------------------------------------
 
 def installed_asr_models() -> list[str]:
-    """ASR model names present **anywhere** (local drop-in ∪ HF cache), tiny/VAD excluded."""
+    """ASR model names present **anywhere** (local drop-in ∪ HF cache), tiny/VAD excluded.
+    Parakeet counts too; the user's own model files never do (Mynah did not download them)."""
     names: set[str] = set()
+    if _local_file(PARAKEET_FILE) or _cached_file(PARAKEET_REPO, PARAKEET_FILE):
+        names.add(PARAKEET_NAME)
     # local drop-in
     try:
         for p in local_models_dir().glob("ggml-*.bin"):
