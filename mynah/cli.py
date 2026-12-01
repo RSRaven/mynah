@@ -134,7 +134,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--permissions", action="store_true",
                    help="(macOS) Print the Microphone / Input Monitoring / Accessibility grant "
                         "status and the System Settings links, then exit.")
-    p.add_argument("--backend", choices=["auto", "vulkan", "cuda", "metal", "cpu"],
+    p.add_argument("--backend", choices=["auto", "vulkan", "metal", "cpu"],
                    help="Engine pack to run (auto = best installed; default GPU = Metal on "
                         "Apple Silicon, Vulkan elsewhere).")
     p.add_argument("--purge-runtime", action="store_true",
@@ -148,7 +148,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--engine", help="ASR engine: auto | whispercpp (single engine; legacy "
                                      "faster-whisper/cuda/cpu accepted).")
     p.add_argument("--model", "-m", help="Model name (e.g. medium, large-v3-turbo).")
-    p.add_argument("--device", choices=["auto", "cuda", "cpu"], help="Compute device.")
+    p.add_argument("--device", choices=["auto", "cpu"], help="Compute device.")
     p.add_argument("--compute-type", help="CTranslate2 compute type (e.g. float16).")
     p.add_argument("--language", "-l",
                    help='Pin a language code (e.g. en). Use "auto" to auto-detect.')

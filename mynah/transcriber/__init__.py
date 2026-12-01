@@ -2,10 +2,10 @@
 
 After the bake-off **whisper.cpp is the single ASR engine** (CUDA parity with the
 old faster-whisper path on latency *and* accuracy — see ``bench/results/SINGLE_ENGINE.md``).
-Its GPU backend is **Vulkan by default** for every vendor (NVIDIA/AMD/Intel;
-CUDA is an optional NVIDIA-only speed upgrade), and there is a **CPU** build for machines with
-no usable GPU. Each backend is a self-contained ``whisper.cpp`` build the component
-manager installs into its own dir (``engines/whispercpp-{vulkan,cuda,cpu}`` under
+Its GPU backend is **Vulkan** for every PC vendor (NVIDIA/AMD/Intel) and **Metal** on a Mac,
+and there is a **CPU** build for machines with no usable GPU. Each backend is a self-contained
+``whisper.cpp`` build the component manager installs into its own dir
+(``engines/whispercpp-{vulkan,cpu}`` under
 ``runtime_data_dir()``); the active one is chosen by ``[hardware] backend`` (``auto`` picks the
 best installed pack). Everything runs on the **one GGML model format**, resolved from the
 shared Hugging Face cache (see :mod:`mynah.models`).
@@ -27,7 +27,7 @@ from .base import Transcriber
 __all__ = ["Transcriber", "build_transcriber", "ggml_filename", "installed_ggml_models",
            "whispercpp_binary_dir", "lid_model_path", "vad_model_path",
            "engine_dir", "bundled_engine_dir", "active_engine_dir", "backend_present",
-           "installed_backends", "resolve_backend", "set_backend"]
+           "installed_backends", "normalize_backend", "resolve_backend", "set_backend"]
 
 # Legacy engine values from the dual-engine era; accepted and remapped to whisper.cpp so
 # existing configs keep working after the single-engine rework.
@@ -36,9 +36,9 @@ _WCPP_ENGINES = {"auto", "whispercpp", "whisper.cpp", "whispercpp-cuda",
                  "whispercpp-server", "whispercpp-vulkan", "whispercpp-cpu"}
 
 # whisper.cpp GPU/CPU backends, in `auto`-resolution priority. Platform-specific: on macOS
-# the only GPU backend is **Metal**, then the CPU floor; on Windows/Linux the **Vulkan**
-# default GPU pack, then the optional NVIDIA CUDA upgrade, then CPU.
-_BACKENDS = ("metal", "cpu") if sys.platform == "darwin" else ("vulkan", "cuda", "cpu")
+# the only GPU backend is **Metal**, then the CPU floor; on Windows/Linux **Vulkan**, then CPU.
+# (CUDA was removed in 0.6.0: a saved ``cuda`` maps to ``auto``, see normalize_backend.)
+_BACKENDS = ("metal", "cpu") if sys.platform == "darwin" else ("vulkan", "cpu")
 
 # The backend `auto` falls back to when nothing is installed yet — so paths are well-defined
 # for setup + error messages. Metal on macOS, Vulkan elsewhere.
@@ -50,8 +50,15 @@ _DEFAULT_BACKEND = "metal" if sys.platform == "darwin" else "vulkan"
 _selected_backend: str | None = None
 
 
+def normalize_backend(pref: str | None) -> str:
+    """A backend value this platform can run: one of ``_BACKENDS``, else ``auto``. A saved
+    ``cuda`` (removed in 0.6.0) or an unknown value becomes ``auto``."""
+    pref = str(pref or "auto").strip().lower()
+    return pref if pref in _BACKENDS else "auto"
+
+
 def set_backend(pref: str | None) -> None:
-    """Record the active `[hardware] backend` preference (auto | vulkan | cuda | cpu)."""
+    """Record the active `[hardware] backend` preference (auto | vulkan | metal | cpu)."""
     global _selected_backend
     _selected_backend = (pref or None)
 
@@ -140,11 +147,12 @@ def resolve_backend(pref: str | None = None) -> str:
     """Map a backend preference to a concrete backend name.
 
     ``auto`` (the default) picks the best **present** pack in this platform's priority order
-    (macOS: Metal then CPU; else Vulkan, optional CUDA, then CPU) — a pack bundled in the
+    (macOS: Metal then CPU; else Vulkan then CPU) — a pack bundled in the
     frozen app counts the same as a downloaded one; if nothing is present yet it resolves to
     the platform default (Metal on macOS, Vulkan elsewhere) so paths are well-defined for
-    setup + error messages. A concrete preference is honoured as-is."""
-    pref = (pref or _selected_backend or os.environ.get("MYNAH_BACKEND") or "auto").lower()
+    setup + error messages. A concrete preference is honoured as-is; ``cuda`` (removed)
+    resolves like ``auto``."""
+    pref = normalize_backend(pref or _selected_backend or os.environ.get("MYNAH_BACKEND"))
     if pref in _BACKENDS:
         return pref
     # auto (or anything unknown): first present in priority order, else the platform default.

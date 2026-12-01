@@ -736,12 +736,12 @@ class MynahApp:
 
     # backend selector ----------------------------------------------------
 
-    # macOS exposes only Metal (the Apple GPU backend) + CPU; Windows/Linux expose Vulkan
-    # (default) + the optional NVIDIA CUDA upgrade + CPU. "Auto" picks the best installed.
+    # macOS exposes Metal (the Apple GPU backend) + CPU; Windows/Linux expose Vulkan + CPU.
+    # "Auto" picks the best installed.
     _BACKEND_LABELS_DARWIN = [("Auto (recommended)", "auto"),
                               ("Metal — Apple GPU", "metal"), ("CPU", "cpu")]
     _BACKEND_LABELS_PC = [("Auto (recommended)", "auto"), ("Vulkan — any GPU", "vulkan"),
-                          ("NVIDIA CUDA", "cuda"), ("CPU", "cpu")]
+                          ("CPU", "cpu")]
 
     def backend_choices(self) -> list[tuple[str, str]]:
         if sys.platform == "darwin":
@@ -760,7 +760,7 @@ class MynahApp:
 
     def _target_backend(self, pref: str | None = None) -> str:
         """Concrete backend for installs: a pinned choice, else the probe's recommendation."""
-        from .transcriber import _BACKENDS  # ("vulkan","cuda","cpu")
+        from .transcriber import _BACKENDS  # ("vulkan","cpu") / ("metal","cpu")
 
         pref = (pref or self.current_backend()).lower()
         if pref in _BACKENDS:
@@ -793,7 +793,7 @@ class MynahApp:
         try:
             backend = self._target_backend(value)
             # An explicit (non-auto) pick must NOT silently degrade to CPU — surface the failure
-            # so the user knows Vulkan/CUDA didn't actually install (only "auto" may fall back).
+            # so the user knows the GPU pack didn't actually install (only "auto" may fall back).
             self._ensure_engine(backend, allow_cpu_fallback=(value == "auto"))
             # If a model is already chosen, restart the engine on the new backend — but only in
             # the live app. In the settings-only subprocess there's no engine to restart; persist

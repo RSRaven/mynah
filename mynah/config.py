@@ -45,9 +45,9 @@ DEFAULTS: dict = {
         "multilingual": True,      # on: split mixed-language clips. off: one language per clip
     },
     "hardware": {
-        # Which whisper.cpp engine pack to run. auto = best installed (default GPU = Vulkan for
-        # every vendor; CPU floor). Override to pin vulkan | cuda | cpu.
-        "backend": "auto",         # auto | vulkan | cuda | metal | cpu
+        # Which engine pack to run. auto = best installed (GPU = Vulkan on PC, Metal on a
+        # Mac; CPU floor). Override to pin vulkan | metal | cpu.
+        "backend": "auto",         # auto | vulkan | metal | cpu
     },
     "hotkey": {
         "push_to_talk": _DEFAULT_PTT,   # hold to record, release to transcribe (walkie-talkie)
@@ -109,9 +109,9 @@ device = "auto"                 # auto | cuda | cpu (also selects GPU vs CPU for
 
 [hardware]
 # Which engine pack to run. auto = best installed (default GPU backend = Vulkan on PC for
-# every vendor, Metal on Apple Silicon; CPU fallback). Pin vulkan | cuda | metal | cpu to
+# every vendor, Metal on Apple Silicon; CPU fallback). Pin vulkan | metal | cpu to
 # override detection.
-backend = "auto"                # auto | vulkan | cuda | metal | cpu
+backend = "auto"                # auto | vulkan | metal | cpu
 
 [language]
 mode = "auto"                   # auto | fixed
@@ -183,6 +183,9 @@ def load_config(path: str | Path | None = None) -> dict:
         with open(p, "rb") as f:
             user = tomllib.load(f)
         _deep_merge(cfg, user)
+    hw = cfg.get("hardware")
+    if isinstance(hw, dict) and str(hw.get("backend", "")).lower() == "cuda":
+        hw["backend"] = "auto"  # CUDA was removed in 0.6.0
     return cfg
 
 
