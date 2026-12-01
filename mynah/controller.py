@@ -299,22 +299,31 @@ class Controller:
         compiles its shaders on first use (~10 s), so the first real dictation is not slow.
         The model lock is taken per clip, so a dictation waits for one clip at most. The text
         is thrown away; an error is one log line."""
-        if self.multilingual:
-            self._ensure_multi()  # a real clip goes through the LID/VAD too
         rng = np.random.default_rng(0)  # low noise: digital silence can skip the encoder
         t0 = time.time()
         try:
             for seconds in transcriber.warm_up_seconds:
-                audio = (rng.standard_normal(int(seconds * self.samplerate)) * 0.01
-                         ).astype(np.float32)
-                with self._model_lock:
-                    if self.transcriber is not transcriber:
-                        return  # swapped out: the next model warms itself
-                    self._transcribe(audio)
+                if not self._warm_clip(transcriber, rng, seconds):
+                    return
+            if self.multilingual:
+                with self._multi_lock:  # let a preload in flight finish; never load it here
+                    pass
+                if self._multi is not None and self._multi.ready:
+                    if not self._warm_clip(transcriber, rng, 1.0):  # through the LID/VAD
+                        return
         except Exception as e:
             print(f"! warm-up failed: {e}")
             return
         print(f"OK warmed up in {time.time() - t0:.2f}s")
+
+    def _warm_clip(self, transcriber: Transcriber, rng, seconds: float) -> bool:
+        """One dummy clip under the model lock; False when the model is gone."""
+        audio = (rng.standard_normal(int(seconds * self.samplerate)) * 0.01).astype(np.float32)
+        with self._model_lock:
+            if self.transcriber is not transcriber:
+                return False  # swapped out: the next model warms itself
+            self._transcribe(audio)
+        return True
 
     # --- runtime reconfiguration (driven by the tray) -----------------------
 
