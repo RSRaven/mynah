@@ -136,6 +136,7 @@ class MynahApp:
         # The configured model loads on a background thread; until then the engine is None and
         # a hotkey press gives a "pick a model first" prompt instead of crashing.
         self.transcriber = None
+        self._loaded_name: str | None = None  # the model in the engine (the config may differ)
         self._model_ready = False
         self._loading = False
         self._loading_name: str | None = None   # model name currently being loaded/switched to
@@ -231,8 +232,7 @@ class MynahApp:
         model_changed = bool(new_model) and new_model != self.cfg["model"].get("name")
         backend_changed = new_backend != old_backend
         if model_changed or backend_changed:
-            if new_model:
-                self.cfg["model"]["name"] = new_model
+            # The config name flips in _load_and_swap, only after a good load.
             self.cfg.setdefault("hardware", {}).update(new.get("hardware", {}))
             target = new_model or self.cfg["model"]["name"]
             if self._switching.acquire(blocking=False):
@@ -583,13 +583,15 @@ class MynahApp:
             # for two large-v3) makes whisper-server abort. Accepts a brief no-engine window
             # (a hotkey press then just says "loading"); the model lock keeps it safe.
             if self.transcriber is not None:
-                prev = self.current_model()
+                prev = self._loaded_name
                 self.controller.swap_transcriber(None)  # clears the ref + unloads under lock
                 self.transcriber = None
+                self._loaded_name = None
                 self._model_ready = False
             new.load()
             self.controller.swap_transcriber(new)
             self.transcriber = new
+            self._loaded_name = name
             self._model_ready = True
             changed = self.cfg["model"]["name"] != name
             self.cfg["model"]["name"] = name
@@ -637,7 +639,8 @@ class MynahApp:
             self._switching.release()
 
     def _restore_model(self, name: str) -> None:
-        """Load ``name`` again after a failed switch (the config still names it)."""
+        """Load ``name`` again after a failed switch, and name it in the config again (the
+        macOS Settings window saves its pick before the menu-bar app loads it)."""
         from .transcriber import build_transcriber
 
         try:
@@ -647,10 +650,17 @@ class MynahApp:
             old.load()
             self.controller.swap_transcriber(old)
             self.transcriber = old
+            self._loaded_name = name
             self._model_ready = True
             print(f"OK kept {name}")
         except Exception as e:
             print(f"X couldn't load {name} again: {e}")
+            return
+        self.cfg["model"]["name"] = name
+        try:
+            update_config_values({"model": {"name": name}}, self.cfgpath)
+        except Exception as e:
+            print(f"! couldn't save model choice: {e}")
 
     # --- Settings: backend + Models panel + downloads --------
 
@@ -957,20 +967,20 @@ class MynahApp:
                 self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
                 models.download_model(name, progress=self._progress_cb)
             models.ensure_multilingual_weights(progress=self._progress_cb)
-            self.cfg["model"]["name"] = name
-            try:
-                update_config_values({"model": {"name": name}}, self.cfgpath)
-            except Exception:
-                pass
             # Settings-only (macOS subprocess): don't load the engine here — the live menu-bar
             # app does that when its config watcher sees the new model. Loading here would spawn
             # a second whisper-server and touch the absent controller.
             if self.controller is None:
+                self.cfg["model"]["name"] = name
+                try:
+                    update_config_values({"model": {"name": name}}, self.cfgpath)
+                except Exception:
+                    pass
                 self._progress_done(f"{name} installed — the app will load it.")
                 return
             self._progress_done(f"{name} ready — loading…")
             self._model_ready = False
-            self._reload_current()
+            self._reload_current(name)  # saves the name only after a good load
             self._progress_done(f"{name} installed.")
         except Exception as e:
             print(f"X download/install of '{name}' failed: {e}")
@@ -1019,11 +1029,12 @@ class MynahApp:
         cannot pin a language (the saved choice stays and applies again on a Whisper model)."""
         return not self._uses_transcribecpp(self.current_model())
 
-    def _reload_current(self) -> None:
-        """(Re)load the configured model synchronously on this (already-busy) thread."""
+    def _reload_current(self, name: str | None = None) -> None:
+        """(Re)load ``name`` (default: the configured model) synchronously on this
+        (already-busy) thread."""
         if not self._switching.acquire(blocking=False):
             return
-        self._load_and_swap(self.current_model())  # releases _switching in its finally
+        self._load_and_swap(name or self.current_model())  # releases _switching in its finally
 
     def remove_model(self, name: str) -> None:
         from . import models
