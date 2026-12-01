@@ -320,8 +320,10 @@ CUDA was measured too: the same speed and accuracy as Vulkan, but a ~1.3 GB extr
   CPU; for Whisper pick a smaller model like `small`).
 - **Paste doesn't land in some terminals:** a few use Ctrl+Shift+V — set `method = "type"` in
   `[insertion]` to simulate keystrokes instead.
-- **First transcription is slow (~2 s), later ones ~1 s:** normal GPU warm-up; the model stays
-  resident afterwards.
+- **First dictation after a model loads is slow:** the GPU builds its shaders on first use (up
+  to ~20 s for Parakeet on the first run or after a GPU driver update; the driver keeps them,
+  so later starts are fast). The app does this itself in the background right after a load; a
+  dictation in those first seconds waits for it, then the model stays resident.
 - **(macOS) Nothing happens when you hold the hotkey or it won't paste:** grant **Input
   Monitoring** + **Accessibility** in System Settings → Privacy & Security (and **Microphone**
   for capture). `mynah --permissions` prints what's missing. After a rebuild, re-grant if the

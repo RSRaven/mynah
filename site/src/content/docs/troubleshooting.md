@@ -13,8 +13,10 @@ description: Common issues and fixes.
   for Whisper pick a smaller model like `small`).
 - **Paste doesn't land in some terminals:** a few use Ctrl+Shift+V — set `method = "type"` in
   `[insertion]` to simulate keystrokes instead.
-- **First transcription is slow (~2 s), later ones ~1 s:** normal GPU warm-up; the model stays
-  resident afterwards.
+- **First dictation after a model loads is slow:** the GPU builds its shaders on first use (up
+  to ~20 s for Parakeet on the first run or after a GPU driver update; the driver keeps them,
+  so later starts are fast). The app does this itself in the background right after a load; a
+  dictation in those first seconds waits for it, then the model stays resident.
 - **SmartScreen warning on first run (Windows):** the app is unsigned — click **More info → Run
   anyway**.
 
