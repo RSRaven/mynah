@@ -22,7 +22,6 @@ import pystray
 from PIL import Image, ImageDraw
 
 from .controller import IDLE, RECORDING, TRANSCRIBING
-from .transcriber.parakeet import PARAKEET_LABEL, PARAKEET_NAME, parakeet_dir
 
 LOADING = "loading"
 ERROR = "error"
@@ -53,8 +52,6 @@ class AppFacade(Protocol):
     def is_capturing(self) -> bool: ...
     def cancel_hotkey_capture(self) -> None: ...
     def open_settings(self) -> None: ...
-    def select_model(self, name: str) -> None: ...  # the experimental Parakeet item
-    def is_active_model(self, name: str) -> bool: ...
     def open_config(self) -> None: ...
     def open_config_dir(self) -> None: ...
     def quit(self) -> None: ...
@@ -132,15 +129,6 @@ class Tray:
             Menu.SEPARATOR,
             Item(lambda _it: self.app.info_text(), None, enabled=False),
             Menu.SEPARATOR,
-            # Experimental, run from source only: shown when MYNAH_PARAKEET_DIR is set. Back
-            # to Whisper = pick a model in Settings.
-            Item(
-                PARAKEET_LABEL,
-                (lambda _i, _it: self.app.select_model(PARAKEET_NAME)),
-                checked=(lambda _it: self.app.is_active_model(PARAKEET_NAME)),
-                # The frozen app can't start the worker (it runs "python -m").
-                visible=parakeet_dir() is not None and not getattr(sys, "frozen", False),
-            ),
             Item("Settings…", lambda _i, _it: self.app.open_settings(), default=True),
             Item("Open config file…", lambda _i, _it: self.app.open_config()),
             Item("Open config folder…", lambda _i, _it: self.app.open_config_dir()),

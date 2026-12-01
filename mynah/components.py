@@ -243,12 +243,12 @@ def _download(url: str, dest: Path, expected_size: int | None,
 
 # --- extract + atomic install -------------------------------------------------------------
 
-def _find_pack_root(extracted: Path) -> Path | None:
-    """Locate the dir within an extracted tree that holds the whisper-server binary (upstream
-    zips nest it under e.g. ``Release/``; our Vulkan zip has it at the root)."""
-    if (extracted / _SERVER_EXE).is_file():
+def _find_pack_root(extracted: Path, marker: str = _SERVER_EXE) -> Path | None:
+    """Locate the dir within an extracted tree that holds ``marker`` (the whisper-server
+    binary, or the transcribe library; upstream zips nest it under e.g. ``Release/``)."""
+    if (extracted / marker).is_file():
         return extracted
-    for p in extracted.rglob(_SERVER_EXE):
+    for p in extracted.rglob(marker):
         return p.parent
     return None
 
@@ -331,43 +331,69 @@ def install_engine(backend: str, progress: ProgressCb | None = None,
             progress(1, 1, f"{backend} engine already installed")
         return target
 
-    comp = component(engine_component_name(backend))
+    return _install_pack(engine_component_name(backend), backend, target, _SERVER_EXE,
+                         progress)
+
+
+def install_parakeet_pack(progress: ProgressCb | None = None, force: bool = False) -> Path:
+    """Download + install the transcribe.cpp pack Parakeet runs on (Windows: Vulkan + CPU,
+    macOS: Metal + CPU) into ``engines/transcribecpp-<pack>``. No-op when it is present (or
+    when ``MYNAH_PARAKEET_DIR`` points at a build that has it)."""
+    from .transcriber import parakeet as pk
+
+    if pk.pack_present() and not force:
+        if progress:
+            progress(1, 1, "transcribe.cpp engine already installed")
+        return pk.parakeet_dir()
+    target = _engines_root() / pk.PACK_NAME
+    return _install_pack(pk.PACK_NAME, "transcribe.cpp", target, pk.lib_filename(), progress)
+
+
+def _engines_root() -> Path:
+    return engine_dir("vulkan").parent
+
+
+def _install_pack(comp_name: str, label: str, target: Path, marker: str,
+                  progress: ProgressCb | None) -> Path:
+    """fetch → verify sha256 → extract → atomic rename of one manifest pack into ``target``.
+    ``marker`` is the file that proves the archive is the right pack."""
+    comp = component(comp_name)
     if comp is None:
         raise ComponentError(
-            f"no manifest entry for the {backend} engine pack — can't download it.")
+            f"no manifest entry for the {label} engine pack — can't download it.")
     url = comp.get("url")
     if not url:
-        raise ComponentError(f"manifest entry for {backend} has no url")
+        raise ComponentError(f"manifest entry for {label} has no url")
     expected_sha = (comp.get("sha256") or "").lower()
     expected_size = comp.get("size")
 
-    _check_disk_space(expected_size, backend)
+    _check_disk_space(expected_size, label)
 
-    work = Path(tempfile.mkdtemp(prefix=f"mynah-{backend}-", dir=str(_staging_dir())))
+    work = Path(tempfile.mkdtemp(prefix=f"mynah-{comp_name}-", dir=str(_staging_dir())))
     part = work / "pack.zip"
     try:
-        _download(url, part, expected_size, f"{backend} engine", progress)
+        _download(url, part, expected_size, f"{label} engine", progress)
 
         if expected_sha:
-            actual = _sha256(part, progress, f"{backend} engine")
+            actual = _sha256(part, progress, f"{label} engine")
             if actual.lower() != expected_sha:
                 raise ComponentError(
-                    f"sha256 mismatch for the {backend} pack "
+                    f"sha256 mismatch for the {label} pack "
                     f"(expected {expected_sha[:12]}…, got {actual[:12]}…) — refusing to install")
 
         if progress:
-            progress(expected_size or 0, expected_size, f"Extracting {backend} engine…")
+            progress(expected_size or 0, expected_size, f"Extracting {label} engine…")
         extract_dir = work / "x"
         with zipfile.ZipFile(part) as zf:
             zf.extractall(extract_dir)
-        pack_root = _find_pack_root(extract_dir)
+        pack_root = _find_pack_root(extract_dir, marker)
         if pack_root is None:
             raise ComponentError(
-                f"the {backend} pack has no {_SERVER_EXE} — wrong/empty archive?")
+                f"the {label} pack has no {marker} — wrong/empty archive?")
         _prepare_macos_pack(pack_root)
         _atomic_swap(pack_root, target)
         if progress:
-            progress(1, 1, f"{backend} engine installed")
+            progress(1, 1, f"{label} engine installed")
         return target
     finally:
         shutil.rmtree(work, ignore_errors=True)

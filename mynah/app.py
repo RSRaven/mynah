@@ -549,6 +549,9 @@ class MynahApp:
             return
         if name == self.current_model() and self._model_ready:
             return
+        if name == PARAKEET_NAME and not self._parakeet_pack_present():
+            self.download_model(name)  # installs the transcribe.cpp pack first, then loads
+            return
         if not self._switching.acquire(blocking=False):
             print("! still switching models — ignoring")
             return
@@ -587,9 +590,7 @@ class MynahApp:
             changed = self.cfg["model"]["name"] != name
             self.cfg["model"]["name"] = name
             print(f"OK {new.description} — loaded in {time.time() - t0:.2f}s")
-            # The experimental Parakeet pick is session-only: the config (shared with the
-            # installed app) keeps the whisper model, so a restart never lands on Parakeet.
-            if changed and name != PARAKEET_NAME:
+            if changed:
                 try:
                     update_config_values({"model": {"name": name}}, self.cfgpath)
                 except Exception as e:
@@ -648,7 +649,7 @@ class MynahApp:
             try:
                 self._recommended = recommend_backend()
             except Exception as e:
-                self._recommended = ("vulkan", "large-v3", f"probe failed: {e}")
+                self._recommended = ("vulkan", PARAKEET_NAME, f"probe failed: {e}")
         return self._recommended
 
     def cuda_optional(self) -> bool:
@@ -828,7 +829,7 @@ class MynahApp:
             if n not in names:
                 names.append(n)
         cur = self.current_model()
-        if cur not in names and cur != PARAKEET_NAME:  # Parakeet is picked from the tray only
+        if cur not in names:
             names.insert(0, cur)
         return names
 
@@ -879,7 +880,13 @@ class MynahApp:
 
         try:
             backend = self._target_backend()
+            # Always: whisper.cpp runs the language detector and the wake word, even when
+            # the dictation model is Parakeet.
             self._ensure_engine(backend)
+            if name == PARAKEET_NAME:
+                from . import components
+
+                components.install_parakeet_pack(progress=self._progress_cb)
             self._progress_cb(0, models.size_hint(name), f"Downloading {name}…")
             models.download_model(name, progress=self._progress_cb)
             models.ensure_multilingual_weights(progress=self._progress_cb)
@@ -934,6 +941,16 @@ class MynahApp:
                 set_backend("cpu")
             else:
                 raise
+
+    def _parakeet_pack_present(self) -> bool:
+        from .transcriber.parakeet import pack_present
+
+        return pack_present()
+
+    def language_pinnable(self) -> bool:
+        """False while Parakeet is the model: it cannot pin a language (the saved choice
+        stays and applies again on a Whisper model)."""
+        return self.current_model() != PARAKEET_NAME
 
     def _reload_current(self) -> None:
         """(Re)load the configured model synchronously on this (already-busy) thread."""

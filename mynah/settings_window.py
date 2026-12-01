@@ -25,6 +25,9 @@ _ICO = _ASSETS / "mynah.ico"             # multi-size icon (crisp Windows titleb
 _ICON_PNG = _ASSETS / "tray-idle.png"      # blue VT badge (fallback for non-Windows)
 
 
+_NO_PIN_NOTE = "Parakeet detects the language itself; it can't pin one."
+
+
 class SettingsWindow:
     _MIN_W = 360   # don't let the user shrink the window smaller than this (content clips)
     _MIN_H = 300
@@ -251,6 +254,10 @@ class SettingsWindow:
         lang_cb.grid(row=r, column=1, columnspan=2, sticky="w", **pad)
         self._install_typeahead(lang_cb, self._on_lang)
         r += 1
+        # Parakeet cannot pin a language: grey the choice out (the saved value stays).
+        lang_note = ttk.Label(frm, text="", foreground="#a60", wraplength=420, justify="left")
+        lang_note.grid(row=r, column=0, columnspan=4, sticky="w", padx=8)
+        r += 1
         ttk.Label(frm, text="Leave on Auto-detect. Pin a language only if auto-detect picks "
                             "the wrong one — a pinned language you don't speak gets translated.",
                   foreground="#777", wraplength=420, justify="left").grid(
@@ -348,7 +355,7 @@ class SettingsWindow:
 
         self._w.update({
             "backend": backend_cb, "autostart": autostart_var,
-            "lang": lang_cb, "sound": sound_var, "multi": multi_var,
+            "lang": lang_cb, "lang_note": lang_note, "sound": sound_var, "multi": multi_var,
             "wake": wake_var, "wake_phrase": phrase_var, "wake_sens": sens_var,
             "wake_sil": sil_var,
             "ptt_val": ptt_val, "tog_val": tog_val, "status": status, "cancel": cancel_btn,
@@ -886,8 +893,11 @@ class SettingsWindow:
             self._conf(w["status"], text=f"Loading {target}…")
         else:
             self._conf(w["status"], text="")
-            if str(w["lang"]["state"]) == "disabled":
-                self._conf(w["lang"], state="readonly")
+            pin = self.app.language_pinnable()
+            want = "readonly" if pin else "disabled"
+            if str(w["lang"]["state"]) != want:
+                self._conf(w["lang"], state=want)
+            self._conf(w["lang_note"], text="" if pin else _NO_PIN_NOTE)
 
         cur_lang = self._code_to_lang.get(self.app.current_language())
         if cur_lang and w["lang"].get() != cur_lang:

@@ -32,6 +32,9 @@ from typing import Callable
 
 from .platform_layer import runtime_data_dir
 from .transcriber import ggml_filename
+from .transcriber.parakeet import GGUF_FILENAME as PARAKEET_FILE
+from .transcriber.parakeet import HF_REPO as PARAKEET_REPO
+from .transcriber.parakeet import PARAKEET_NAME
 
 # On Windows without Developer Mode the HF cache falls back to file copies instead of symlinks
 # (uses a bit more disk, works fine) — silence the noisy per-download warning about it.
@@ -62,6 +65,7 @@ class ModelInfo:
 
 
 CATALOG: list[ModelInfo] = [
+    ModelInfo(PARAKEET_NAME, 739_508_576, "default: fast, punctuated, GPU or CPU"),
     ModelInfo("large-v3", 3_095_000_000, "best accuracy (~3 GB; needs ~7 GB VRAM)"),
     ModelInfo("large-v3-turbo", 1_624_000_000, "fast, near-large accuracy"),
     ModelInfo("large-v3-turbo-q5_0", 574_000_000, "quantized turbo (low VRAM)"),
@@ -73,6 +77,13 @@ _CATALOG_BY_NAME = {m.name: m for m in CATALOG}
 
 def catalog_names() -> list[str]:
     return [m.name for m in CATALOG]
+
+
+def model_file(name: str) -> tuple[str, str]:
+    """``(HF repo, filename)`` of a catalog model: Parakeet's GGUF, else a whisper.cpp GGML."""
+    if name == PARAKEET_NAME:
+        return PARAKEET_REPO, PARAKEET_FILE
+    return ASR_REPO, ggml_filename(name)
 
 
 def size_hint(name: str) -> int:
@@ -199,14 +210,14 @@ def _cached_asr_stems() -> set[str]:
 def model_status(name: str) -> tuple[bool, int]:
     """``(installed, size_bytes)`` for an ASR model. size_bytes is the on-disk size when
     installed, else the catalog download hint."""
-    fn = ggml_filename(name)
+    repo, fn = model_file(name)
     local = _local_file(fn)
     if local is not None:
         try:
             return True, local.stat().st_size
         except OSError:
             return True, size_hint(name)
-    p = _cached_file(ASR_REPO, fn)
+    p = _cached_file(repo, fn)
     if p is not None:
         try:
             return True, p.stat().st_size  # follows the symlink to the blob
@@ -345,7 +356,8 @@ def download_file(repo: str, filename: str, label: str,
 
 def download_model(name: str, progress: ProgressCb | None = None) -> Path:
     """Download the selected ASR model (no-op fetch if already cached)."""
-    return download_file(ASR_REPO, ggml_filename(name), name, progress)
+    repo, fn = model_file(name)
+    return download_file(repo, fn, name, progress)
 
 
 def ensure_multilingual_weights(progress: ProgressCb | None = None) -> None:
@@ -374,7 +386,7 @@ def remove_model(name: str) -> int:
     every ggml weight sharing ``ggerganov/whisper.cpp``'s revision). Works whether the cache
     uses symlinks or, on Windows without Developer Mode, plain copies (blob + snapshot both)."""
     freed = 0
-    fn = ggml_filename(name)
+    repo, fn = model_file(name)
     # local drop-in
     local = _local_file(fn)
     if local is not None:
@@ -384,7 +396,7 @@ def remove_model(name: str) -> int:
         except OSError:
             pass
     # HF cache: delete this file's blob + snapshot entry (both, for the no-symlink copy case)
-    freed += _remove_cached_file(ASR_REPO, fn)
+    freed += _remove_cached_file(repo, fn)
     return freed
 
 
