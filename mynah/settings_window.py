@@ -23,7 +23,8 @@ from pathlib import Path
 
 _ASSETS = Path(__file__).parent / "assets"
 _ICO = _ASSETS / "mynah.ico"             # multi-size icon (crisp Windows titlebar)
-_ICON_PNG = _ASSETS / "tray-idle.png"      # blue VT badge (fallback for non-Windows)
+_ICON_PNG = _ASSETS / "tray-idle.png"      # blue bird tile (window icon off Windows)
+_BIRD_PNG = _ASSETS / "bird-idle.png"      # bare blue bird (first-run welcome logo)
 
 
 _NO_PIN_NOTE = "Parakeet detects the language itself; it can't pin one."
@@ -43,7 +44,8 @@ class SettingsWindow:
         self._lifecycle_lock = threading.Lock()  # serialize show()/teardown decisions
         self._setup = False                  # opened in first-run setup mode
         self._icon_img = None               # keep a ref so the window icon isn't GC'd
-        self._placed_size = None            # (w, h) we sized the window to in _place
+        self._logo_img = None               # same for the first-run welcome bird
+        self._placed_size = None           # (w, h) we sized the window to in _place
         self._user_resized = False          # user dragged an edge → persist the new size
         self._current_size = None           # latest (w, h) seen from a resize <Configure>
         self._w: dict = {}                  # widget handles
@@ -181,10 +183,15 @@ class SettingsWindow:
         # --- setup-mode welcome banner -------------------------------------
         if self._setup:
             backend, model, reason = self.app.recommended()
-            banner = ttk.Label(
-                frm, justify="left", wraplength=460, foreground="#0a5",
+            banner = ttk.Frame(frm)
+            logo = self._bird_photo(tk, root)
+            if logo is not None:
+                ttk.Label(banner, image=logo).grid(row=0, column=0, sticky="w", padx=(0, 10))
+            ttk.Label(
+                banner, justify="left", wraplength=460, foreground="#0a5",
                 text=("Welcome to Mynah! Pick a model below to download and start dictating.\n"
-                      f"Recommended for your hardware: {model}  —  {reason}"))
+                      f"Recommended for your hardware: {model}  —  {reason}"),
+            ).grid(row=0, column=1, sticky="w")
             banner.grid(row=r, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 8))
             self._w["banner"] = banner
             r += 1
@@ -403,6 +410,24 @@ class SettingsWindow:
 
     def _on_reset_permissions(self) -> None:
         self.app.reset_permissions()
+
+    def _bird_photo(self, tk, root):
+        """The bare blue bird for the first-run welcome, half an inch wide (48 px at 100 %
+        scaling), resized with Pillow so it stays smooth at any DPI. None if it can't load."""
+        try:
+            import base64
+            import io
+
+            from PIL import Image
+
+            px = max(16, round(root.winfo_fpixels("0.5i")))
+            img = Image.open(_BIRD_PNG).convert("RGBA").resize((px, px), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            self._logo_img = tk.PhotoImage(master=root, data=base64.b64encode(buf.getvalue()))
+            return self._logo_img
+        except Exception:
+            return None
 
     def _set_win_icons(self, root) -> None:
         """Crisp titlebar (top-left) + taskbar-button icons on Windows.
@@ -831,6 +856,7 @@ class SettingsWindow:
         self._setup = False
         self._root = None
         self._icon_img = None
+        self._logo_img = None
         self._w = {}
         self._model_rows = {}
         self._perm_rows = {}
