@@ -7,9 +7,12 @@ which this module talks to through a small, documented set of methods. Keeping t
 this thin is what lets the same orchestration drive a future macOS menu-bar (pystray
 already targets it) without rewriting the logic.
 
-The icon is a per-state "VT" waveform badge bundled under ``assets/`` (one colour per
-status, so the tray doubles as the "visual cue"). If an asset is
-missing we fall back to a VT monogram drawn with Pillow, so the app never lacks an icon.
+The icon is a per-state bird bundled under ``assets/`` (one colour per status, so the tray
+doubles as the "visual cue"; ``scripts/make_icons.py`` draws them). Windows shows the bird
+on a rounded tile (``tray-<state>.png``). The macOS menu bar shows the bare bird
+(``bird-<state>.png``): idle is a template image, which macOS draws black or white to
+match the menu bar like its own icons, and every other state keeps its colour. If an asset
+is missing we fall back to a plain tile drawn with Pillow, so the app never lacks an icon.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ ERROR = "error"
 
 _ASSETS = Path(__file__).parent / "assets"
 _ICON_PX = 64  # tray icons are tiny; 64 is plenty and matches the drawn fallback
+_MACOS = sys.platform == "darwin"
 
 # State → (icon tint, short label shown in the tooltip).
 _STATES = {
@@ -57,42 +61,63 @@ class AppFacade(Protocol):
     def quit(self) -> None: ...
 
 
-def _vt_image(color: tuple[int, int, int]) -> Image.Image:
-    """Draw the Mynah "VT" monogram in `color`: a T crossbar with a V converging
-    below from its ends. Supersampled then downscaled for clean, rounded edges."""
-    scale = 4
-    s = 64 * scale
+def _fallback_image(color: tuple[int, int, int]) -> Image.Image:
+    """A plain rounded tile in `color`, for a missing asset. Supersampled for clean edges."""
+    s = _ICON_PX * 4
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    fill = color + (255,)
-    w = int(s * 0.16)  # stroke width
+    ImageDraw.Draw(img).rounded_rectangle([0, 0, s - 1, s - 1], radius=s // 5, fill=color + (255,))
+    return img.resize((_ICON_PX, _ICON_PX), Image.LANCZOS)
 
-    top, bot = s * 0.20, s * 0.82
-    lx, rx, mid = s * 0.16, s * 0.84, s * 0.50
 
-    def stroke(p0, p1):
-        d.line([p0, p1], fill=fill, width=w)
-        r = w / 2  # round the joints/caps
-        for cx, cy in (p0, p1):
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
-
-    stroke((lx, top), (rx, top))         # T crossbar
-    stroke((lx, top), (mid, bot))        # V left arm
-    stroke((rx, top), (mid, bot))        # V right arm
-    stroke((mid, top), (mid, top + s * 0.16))  # short T stem
-
-    return img.resize((64, 64), Image.LANCZOS)
+def _asset_name(state: str, macos: bool = _MACOS) -> str:
+    """The bundled icon for `state`: the bare bird in the macOS menu bar, else the tile."""
+    return f"bird-{state}.png" if macos else f"tray-{state}.png"
 
 
 def _state_image(state: str, color: tuple[int, int, int]) -> Image.Image:
-    """The bundled waveform-VT badge for `state`, or the drawn VT mark as a fallback."""
-    path = _ASSETS / f"tray-{state}.png"
+    """The bundled bird icon for `state`, or a plain tile as a fallback."""
+    path = _ASSETS / _asset_name(state)
     if path.is_file():
         try:
             return Image.open(path).convert("RGBA").resize((_ICON_PX, _ICON_PX), Image.LANCZOS)
         except Exception:
             pass
-    return _vt_image(color)
+    return _fallback_image(color)
+
+
+def _apply_template(icon, template: bool) -> None:
+    """macOS: mark the menu-bar NSImage as a template image (or not) and show it again.
+
+    pystray builds the NSImage in ``_assert_image`` and has no template option. A template
+    image uses only the alpha channel, so the blue idle bird turns into a black or white
+    bird that matches the menu bar. Any failure leaves pystray's plain colour image."""
+    try:
+        image = icon._icon_image
+        if image is None:
+            return
+        image.setTemplate_(bool(template))
+        icon._status_item.button().setImage_(image)
+    except Exception:
+        pass
+
+
+def _icon_class():
+    """pystray's Icon, plus template-image support on macOS."""
+    if not _MACOS:
+        return pystray.Icon
+
+    class _MenuBarIcon(pystray.Icon):  # pragma: no cover - macOS only
+        # pystray takes its "darwin_" option prefix from the class's module name.
+        __module__ = pystray.Icon.__module__
+        # The image to draw as a template (the idle bird; Tray sets it). The flag comes from
+        # the image being shown, so two threads changing the status can't mismatch them.
+        template_image = None
+
+        def _assert_image(self):
+            super()._assert_image()
+            _apply_template(self, self.icon is self.template_image)
+
+    return _MenuBarIcon
 
 
 class Tray:
@@ -100,12 +125,14 @@ class Tray:
         self.app = app
         self._images = {state: _state_image(state, color) for state, (color, _) in _STATES.items()}
         self._status = IDLE
-        self._icon = pystray.Icon(
+        self._icon = _icon_class()(
             "mynah",
             icon=self._images[IDLE],
             title=self._title(IDLE),
             menu=self._build_menu(),
         )
+        # macOS draws this one as a template image; elsewhere it's an unused attribute.
+        self._icon.template_image = self._images[IDLE]
 
     # --- rendering ----------------------------------------------------------
 

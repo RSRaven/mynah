@@ -20,7 +20,7 @@ pynput>=1.7
 # Clipboard (paste-insertion + restore)
 pyperclip>=1.8
 
-# System-tray UI (Phase 2): tray icon + menu; Pillow draws the mic glyph.
+# System-tray UI (Phase 2): tray icon + menu; Pillow loads the bird icons.
 pystray>=0.19
 Pillow>=9.0
 

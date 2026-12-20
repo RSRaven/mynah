@@ -58,8 +58,8 @@ model (Parakeet, `parakeet-tdt-0.6b-v3`, by default) with a progress bar, into t
 Face cache. Parakeet's transcribe.cpp Metal engine also ships inside the `.app`.
 After that it lives in the menu bar and starts quietly.
 
-The bird icon colour reflects state: **blue** idle · **red** recording · **amber** transcribing
-· **purple** loading.
+The bird icon reflects state: **black or white** (like the other menu-bar icons) idle · **red**
+recording · **amber** transcribing · **purple** loading.
 
 ## Hotkeys (macOS defaults)
 

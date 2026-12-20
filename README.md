@@ -158,8 +158,8 @@ Settings.
 | **Settings / model / language / hotkeys** | Left-click the tray icon (or right-click → **Settings…**). |
 | **Quit** | Right-click the tray icon → **Quit**. |
 
-The tray icon colour reflects state: **blue** idle · **red** recording · **amber**
-transcribing · **purple** loading.
+The tray icon colour reflects state: **blue** idle (black or white in the macOS menu bar) ·
+**red** recording · **amber** transcribing · **purple** loading.
 
 ### Wake-word "listening mode" (optional)
 

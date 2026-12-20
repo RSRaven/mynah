@@ -34,7 +34,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Icon-design scratch (the shipped icon is drawn in code, not from these PNGs)
+# Icon-design scratch (the shipped icons come from scripts/make_icons.py, not from these files)
 design/
 
 # Benchmark scratch (downloaded binaries, models, audio samples)
