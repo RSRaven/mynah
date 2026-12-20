@@ -107,11 +107,15 @@ def _icon_class():
         return pystray.Icon
 
     class _MenuBarIcon(pystray.Icon):  # pragma: no cover - macOS only
-        template = True  # the idle state; set_status switches it before each image change
+        # pystray takes its "darwin_" option prefix from the class's module name.
+        __module__ = pystray.Icon.__module__
+        # The image to draw as a template (the idle bird; Tray sets it). The flag comes from
+        # the image being shown, so two threads changing the status can't mismatch them.
+        template_image = None
 
         def _assert_image(self):
             super()._assert_image()
-            _apply_template(self, self.template)
+            _apply_template(self, self.icon is self.template_image)
 
     return _MenuBarIcon
 
@@ -127,6 +131,8 @@ class Tray:
             title=self._title(IDLE),
             menu=self._build_menu(),
         )
+        # macOS draws this one as a template image; elsewhere it's an unused attribute.
+        self._icon.template_image = self._images[IDLE]
 
     # --- rendering ----------------------------------------------------------
 
@@ -159,16 +165,11 @@ class Tray:
 
     # --- live updates (safe to call from worker/control threads) ------------
 
-    def _show_image(self, state: str) -> None:
-        # The macOS template flag must be set before the image: pystray rebuilds the
-        # NSImage when `icon` is set. Elsewhere the flag is an unused attribute.
-        self._icon.template = state == IDLE
-        self._icon.icon = self._images.get(state, self._images[IDLE])
-
     def set_status(self, status: str) -> None:
         self._status = status
+        img = self._images.get(status, self._images[IDLE])
         try:
-            self._show_image(status)
+            self._icon.icon = img
             self._icon.title = self._title(status)
         except Exception:
             pass  # icon not running yet (or already stopped)
@@ -184,7 +185,7 @@ class Tray:
         """Show a 'press a combo' prompt while waiting for a new hotkey."""
         try:
             if on:
-                self._show_image(LOADING)
+                self._icon.icon = self._images[LOADING]
                 self._icon.title = f"Mynah {self.app.version} — press a hotkey… (Esc cancels)"
             else:
                 self.set_status(self._status)  # restore whatever the live status is
