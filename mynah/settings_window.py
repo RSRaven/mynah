@@ -45,7 +45,7 @@ class SettingsWindow:
         self._setup = False                  # opened in first-run setup mode
         self._icon_img = None               # keep a ref so the window icon isn't GC'd
         self._logo_img = None               # same for the first-run welcome bird
-        self._placed_size = None           # (w, h) we sized the window to in _place
+        self._placed_size = None            # (w, h) we sized the window to in _place
         self._user_resized = False          # user dragged an edge → persist the new size
         self._current_size = None           # latest (w, h) seen from a resize <Configure>
         self._w: dict = {}                  # widget handles

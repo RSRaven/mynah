@@ -19,7 +19,7 @@ dependencies = [
     "pynput>=1.7",
     # Clipboard read/write for paste-insertion + restore.
     "pyperclip>=1.8",
-    # System-tray UI (Phase 2): tray icon + menu; Pillow draws the mic glyph.
+    # System-tray UI (Phase 2): tray icon + menu; Pillow loads the bird icons.
     "pystray>=0.19",
     "Pillow>=9.0",
     # Model manager: GGML weights via the shared Hugging Face cache (dedupes across
